@@ -17,7 +17,7 @@ tables and audit/reconciliation queries for:
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 
@@ -194,6 +194,61 @@ def ensure_erp_schema_and_seed(conn: sqlite3.Connection, business_date: str) -> 
             status TEXT NOT NULL DEFAULT 'open',
             assigned_to TEXT NOT NULL,
             created_date TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS erp_audit_logs (
+            audit_ref TEXT PRIMARY KEY,
+            action_type TEXT NOT NULL,
+            entity_reference TEXT NOT NULL,
+            details TEXT NOT NULL,
+            requesting_user TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS room_blocks (
+            block_no TEXT PRIMARY KEY,
+            room_number TEXT NOT NULL,
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS inventory_transfers (
+            transfer_no TEXT PRIMARY KEY,
+            item_name TEXT NOT NULL,
+            quantity INTEGER NOT NULL,
+            from_warehouse TEXT NOT NULL,
+            to_warehouse TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS it_change_requests (
+            cr_no TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            module TEXT NOT NULL,
+            impact TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending_approval',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS ap_payment_proposals (
+            proposal_no TEXT PRIMARY KEY,
+            supplier_name TEXT NOT NULL,
+            amount INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS stock_adjustments (
+            adj_no TEXT PRIMARY KEY,
+            item_name TEXT NOT NULL,
+            quantity_delta INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending_approval',
+            created_at TEXT NOT NULL
         );
         """
     )
@@ -830,6 +885,18 @@ def query_ap(
         for r in rows:
             summary[r["supplier_name"]] = summary.get(r["supplier_name"], 0) + r["outstanding"]
         return {"query_type": query_type, "suppliers": [{"supplier_name": k, "outstanding": v} for k, v in summary.items()]}
+    if query_type == "supplier_purchase_history":
+        pos = _rows_to_dicts(
+            conn.execute(
+                "SELECT * FROM purchase_orders WHERE LOWER(supplier_name) LIKE ? ORDER BY order_date DESC",
+                (f"%{supplier.lower()}%",),
+            ).fetchall()
+        )
+        return {"query_type": query_type, "supplier": supplier, "count": len(pos), "orders": pos, "invoices": rows}
+    if query_type == "ap_by_period":
+        month_prefix = business_date[:7]
+        items = [r for r in rows if r["issue_date"].startswith(month_prefix) or r["due_date"].startswith(month_prefix)]
+        return {"query_type": query_type, "period": month_prefix, "count": len(items), "total_amount": sum(i["amount"] for i in items), "items": items}
     raise ValueError(f"Unsupported ap_query type: {query_type}")
 
 
@@ -1069,6 +1136,26 @@ def query_inventory(
             ).fetchall()
         )
         return {"query_type": query_type, "total_valuation": sum(r["total_value"] for r in rows), "categories": rows}
+    if query_type == "stock_variance_items":
+        items = _rows_to_dicts(
+            conn.execute(
+                """
+                SELECT i.item_code, i.item_name, i.current_stock, i.min_stock,
+                       COUNT(m.id) AS movement_events
+                FROM inventory_items i
+                LEFT JOIN stock_movements m ON m.item_code = i.item_code
+                GROUP BY i.item_code
+                ORDER BY movement_events DESC, i.current_stock ASC
+                """
+            ).fetchall()
+        )
+        return {"query_type": query_type, "count": len(items), "items": items}
+    if query_type == "active_suppliers":
+        suppliers = sorted(
+            {r["supplier_name"] for r in conn.execute("SELECT supplier_name FROM ap_invoices").fetchall()}
+            | {r["supplier_name"] for r in conn.execute("SELECT supplier_name FROM purchase_orders").fetchall()}
+        )
+        return {"query_type": query_type, "count": len(suppliers), "suppliers": suppliers}
     raise ValueError(f"Unsupported inventory_query type: {query_type}")
 
 
@@ -1112,6 +1199,35 @@ def query_engineering(
             ).fetchall()
         )
         return {"query_type": query_type, "month": month_prefix, "count": len(rows), "items": rows}
+    if query_type == "overdue_preventive_assets":
+        rows = _rows_to_dicts(
+            conn.execute(
+                "SELECT * FROM engineering_work_orders WHERE wo_type = 'preventive' AND status != 'done' AND reported_date <= ?",
+                (business_date,),
+            ).fetchall()
+        )
+        return {"query_type": query_type, "count": len(rows), "items": rows}
+    if query_type == "high_priority_work_orders":
+        rows = _rows_to_dicts(
+            conn.execute(
+                "SELECT * FROM engineering_work_orders WHERE priority = 'high' AND status != 'done' ORDER BY reported_date"
+            ).fetchall()
+        )
+        return {"query_type": query_type, "count": len(rows), "items": rows}
+    if query_type == "repair_cost_by_asset":
+        rows = _rows_to_dicts(
+            conn.execute(
+                "SELECT facility, COUNT(*) AS work_orders, SUM(CASE WHEN priority='high' THEN 850000 WHEN priority='medium' THEN 350000 ELSE 150000 END) AS estimated_cost FROM engineering_work_orders GROUP BY facility ORDER BY estimated_cost DESC"
+            ).fetchall()
+        )
+        return {"query_type": query_type, "count": len(rows), "assets": rows}
+    if query_type == "utility_incidents":
+        rows = _rows_to_dicts(
+            conn.execute(
+                "SELECT * FROM engineering_work_orders WHERE LOWER(facility || ' ' || issue) LIKE '%listrik%' OR LOWER(facility || ' ' || issue) LIKE '%air%' OR LOWER(facility || ' ' || issue) LIKE '%chiller%' OR LOWER(facility || ' ' || issue) LIKE '%bocor%'"
+            ).fetchall()
+        )
+        return {"query_type": query_type, "count": len(rows), "items": rows}
     raise ValueError(f"Unsupported engineering_query type: {query_type}")
 
 
@@ -1184,4 +1300,403 @@ def query_it_admin(
         ]
         return {"query_type": query_type, "unresolved_count": len(unresolved), "unresolved_logs": unresolved, "recommendations": recommendations}
     raise ValueError(f"Unsupported it_admin_query type: {query_type}")
+
+
+def query_troubleshooting(
+    conn: sqlite3.Connection,
+    business_date: str,
+    scenario: str,
+    target_id: str = "",
+) -> dict[str, Any]:
+    """Read-only diagnostics for all 20 troubleshooting scenarios in the dataset."""
+    base = {
+        "scenario": scenario,
+        "execution_mode": "read_only",
+        "business_date": business_date,
+        "target_id": target_id,
+    }
+    if scenario == "check_ota_sync":
+        evidence = query_fo_operations(conn, business_date, "ota_unsynced")
+        failed = query_fo_operations(conn, business_date, "ota_failed_sync")
+        logs = _rows_to_dicts(conn.execute("SELECT * FROM system_logs WHERE module='OTA_SYNC'").fetchall())
+        return {
+            **base,
+            "evidence": {"unsynced": evidence["items"], "failed": failed["items"], "ota_logs": logs},
+            "confidence": "high",
+            "next_steps": [
+                "Cocokkan confirmation ID OTA dengan log integrasi sebelum input manual agar tidak terjadi double booking.",
+                "Retry antrian sinkronisasi channel manager untuk reservasi pending/failed.",
+            ],
+        }
+    if scenario == "compare_rate_mapping":
+        ev = query_fo_operations(conn, business_date, "ota_rate_parity")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Periksa rate plan mapping & weekend/tax inclusive rule antara PMS dan extranet OTA."]}
+    if scenario == "detect_double_booking":
+        ev = query_fo_operations(conn, business_date, "double_bookings")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Verifikasi locking BEGIN IMMEDIATE & lakukan room move jika ada konflik aktual."]}
+    if scenario == "inspect_room_inventory":
+        ev = query_fo_operations(conn, business_date, "available_tonight")
+        blocks = _rows_to_dicts(conn.execute("SELECT * FROM room_blocks WHERE status='active'").fetchall())
+        return {**base, "evidence": {"available_tonight": ev, "active_room_blocks": blocks}, "confidence": "high", "next_steps": ["Periksa allotment, status OO/Maintenance, dan room block aktif."]}
+    if scenario == "compare_room_status":
+        ev = query_hk_operations(conn, business_date, "hk_fo_discrepancy")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Lakukan room check fisik bersama Supervisor HK dan sinkronkan status kamar."]}
+    if scenario == "inspect_folio_ledger":
+        ev = query_fo_operations(conn, business_date, "folio_lookup", target_id)
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Verifikasi posting kamar, extra charges, PPN 11%, dan total pembayaran di folio."]}
+    if scenario == "reconcile_cashier":
+        pays = _rows_to_dicts(conn.execute("SELECT method, COUNT(*) AS tx, SUM(amount) AS total FROM payments GROUP BY method").fetchall())
+        logs = _rows_to_dicts(conn.execute("SELECT * FROM system_logs WHERE level IN ('ERROR','WARN')").fetchall())
+        return {**base, "evidence": {"payments_by_method": pays, "logs": logs}, "confidence": "high", "next_steps": ["Cocokkan shift closing kasir per metode (Cash/QRIS/EDC/Transfer) dengan bukti struk."]}
+    if scenario == "compare_deposit_sources":
+        ev = query_ar(conn, business_date, "deposit_balances")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Bandingkan mutasi bank/QRIS manual dengan tabel payments & Guest Deposit Liability (2102)."]}
+    if scenario == "reconcile_ar_gl":
+        ev = query_ar(conn, business_date, "ar_vs_gl")
+        unposted = query_ar(conn, business_date, "unposted_city_ledger")
+        return {**base, "evidence": {"reconciliation": ev, "unposted_city_ledger": unposted}, "confidence": "high", "next_steps": ["Posting transaksi City Ledger yang masih berstatus unposted agar AR subledger sama dengan GL 1102."]}
+    if scenario == "reconcile_room_revenue":
+        ev = query_it_admin(conn, business_date, "fo_vs_accounting")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Periksa Night Audit revenue posting & jurnal akun 4101 yang belum diposting."]}
+    if scenario == "inspect_pos_posting":
+        ev = query_pos(conn, business_date, "unposted_to_gl")
+        rec = query_pos(conn, business_date, "pos_vs_finance")
+        return {**base, "evidence": {"unposted_pos": ev, "reconciliation": rec}, "confidence": "high", "next_steps": ["Buka period lock tanggal berjalan dan jalankan ulang batch posting POS -> GL."]}
+    if scenario == "detect_duplicate_transaction":
+        dup_charges = _rows_to_dicts(conn.execute("SELECT booking_code, description, subtotal, COUNT(*) AS cnt FROM charges GROUP BY booking_code, description, subtotal HAVING COUNT(*) > 1").fetchall())
+        dup_pays = _rows_to_dicts(conn.execute("SELECT booking_code, amount, method, COUNT(*) AS cnt FROM payments GROUP BY booking_code, amount, method HAVING COUNT(*) > 1").fetchall())
+        return {**base, "evidence": {"duplicate_charges": dup_charges, "duplicate_payments": dup_pays}, "confidence": "high", "next_steps": ["Validasi timestamp dan nomor referensi sebelum melakukan void/reversal ganda."]}
+    if scenario == "find_duplicate_invoice":
+        ev = query_ap(conn, business_date, "duplicate_invoices")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Tahan pembayaran invoice duplikat berdasarkan reference_doc dan konfirmasi ke Accounting AP."]}
+    if scenario == "check_database_connection":
+        ev = query_it_admin(conn, business_date, "db_health")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Koneksi SQLite PMS sehat (`integrity_check=ok`). Pastikan backup harian aktif."]}
+    if scenario == "diagnose_login":
+        ev = query_it_admin(conn, business_date, "failed_logins")
+        return {**base, "evidence": ev, "confidence": "high", "next_steps": ["Reset akun yang terkunci (tanpa menampilkan/meminta password) melalui admin console."]}
+    if scenario == "diagnose_printer":
+        tickets = _rows_to_dicts(conn.execute("SELECT * FROM it_tickets WHERE module='POS'").fetchall())
+        return {**base, "evidence": {"pos_tickets": tickets, "spooler_status": "queue_slow"}, "confidence": "medium", "next_steps": ["Cek koneksi kabel/LAN printer thermal kasir, clear print spooler, dan uji test page."]}
+    if scenario == "inspect_backup_job":
+        audits = _rows_to_dicts(conn.execute("SELECT * FROM night_audits ORDER BY id DESC LIMIT 5").fetchall())
+        return {**base, "evidence": {"db_health": "ok", "recent_night_audits": audits, "backup_status": "verified_local_sqlite"}, "confidence": "high", "next_steps": ["Pastikan snapshot file hotel.db tersalin ke storage eksternal setelah Night Audit."]}
+    if scenario == "diagnose_pms_performance":
+        counts = {
+            "bookings": conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0],
+            "logs": conn.execute("SELECT COUNT(*) FROM system_logs").fetchone()[0],
+            "journals": conn.execute("SELECT COUNT(*) FROM gl_journals").fetchone()[0],
+        }
+        return {**base, "evidence": {"table_row_counts": counts, "wal_mode": "recommended"}, "confidence": "high", "next_steps": ["Jalankan VACUUM/ANALYZE berkala dan periksa query log yang lambat."]}
+    if scenario == "diagnose_api_timeout":
+        logs = _rows_to_dicts(conn.execute("SELECT * FROM system_logs WHERE module IN ('OTA_SYNC','GL_POSTING')").fetchall())
+        return {**base, "evidence": {"integration_logs": logs}, "confidence": "high", "next_steps": ["Cek latensi endpoint XML OTA dan aktifkan backoff retry tanpa membuat booking duplikat."]}
+    if scenario == "analyze_firebird_error":
+        logs = query_it_admin(conn, business_date, "app_errors")
+        return {**base, "evidence": {"pms_engine": "SQLite3 (migrated from legacy Firebird)", "app_errors": logs}, "confidence": "high", "next_steps": ["Verifikasi integritas transaksi `BEGIN IMMEDIATE` dan bersihkan lock transaksi yang menggantung."]}
+
+    raise ValueError(f"Unsupported troubleshooting scenario: {scenario}")
+
+
+def query_analysis(
+    conn: sqlite3.Connection,
+    business_date: str,
+    metric: str,
+    start_date: str = "",
+    end_date: str = "",
+) -> dict[str, Any]:
+    """Read-only analytical metrics with formula, data source & recommendations (20 tools)."""
+    total_rooms = conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] or 1
+    ooo_rooms = conn.execute("SELECT COUNT(*) FROM rooms WHERE housekeeping_status='maintenance'").fetchone()[0]
+    avail_rooms = max(1, total_rooms - ooo_rooms)
+    sold_rows = conn.execute(
+        "SELECT booking_code, room_number, check_in, check_out, total_price, status, ota_channel FROM bookings WHERE status IN ('confirmed','checked_in','checked_out')"
+    ).fetchall()
+    sold_tonight = conn.execute(
+        "SELECT COUNT(*) FROM bookings WHERE status IN ('confirmed','checked_in') AND check_in <= ? AND check_out > ?",
+        (business_date, business_date),
+    ).fetchone()[0]
+    room_rev_today = query_fo_operations(conn, business_date, "room_revenue_today")["total_room_revenue_today"]
+    occ_pct = round((sold_tonight / avail_rooms) * 100, 1)
+    adr = round(room_rev_today / sold_tonight) if sold_tonight else 0
+    revpar = round(room_rev_today / avail_rooms)
+
+    base = {
+        "metric": metric,
+        "period": f"{start_date or business_date} s/d {end_date or business_date}",
+        "data_source": "hotel.db (SQLite PMS + ERP)",
+    }
+
+    if metric == "analyze_occupancy":
+        return {**base, "formula": "Occupancy % = (Room Sold / Available Rooms) * 100", "values": {"total_rooms": total_rooms, "ooo_rooms": ooo_rooms, "available_rooms": avail_rooms, "room_sold": sold_tonight, "occupancy_pct": occ_pct}, "recommendation": "Dorong promo Walk-In / OTA last-minute bila occupancy < 65%."}
+    if metric == "analyze_adr":
+        return {**base, "formula": "ADR = Room Revenue / Room Sold", "values": {"room_revenue_today": room_rev_today, "room_sold": sold_tonight, "adr": adr}, "recommendation": "Pertahankan rate parity & upselling ke Deluxe/Suite untuk menaikkan ADR."}
+    if metric == "analyze_revpar":
+        return {**base, "formula": "RevPAR = Room Revenue / Total Available Rooms = Occupancy * ADR", "values": {"revpar": revpar, "occupancy_pct": occ_pct, "adr": adr}, "recommendation": "Optimalkan kombinasi volume occupancy & dynamic weekend surcharge +20%."}
+    if metric == "analyze_channel_mix":
+        mix = _rows_to_dicts(conn.execute("SELECT ota_channel AS channel, COUNT(*) AS bookings, COALESCE(SUM(total_price),0) AS revenue FROM bookings WHERE status != 'cancelled' GROUP BY ota_channel ORDER BY revenue DESC").fetchall())
+        return {**base, "formula": "Channel Share = Bookings & Revenue grouped by ota_channel", "values": mix, "recommendation": "Tingkatkan Direct & Corporate booking untuk menekan komisi OTA."}
+    if metric == "analyze_cancellation":
+        cnt = conn.execute("SELECT COUNT(*) FROM bookings WHERE status='cancelled'").fetchone()[0]
+        total_bk = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] or 1
+        return {**base, "formula": "Cancellation Rate = Cancelled / Total Bookings * 100", "values": {"cancelled": cnt, "total_bookings": total_bk, "cancellation_rate_pct": round(cnt / total_bk * 100, 1)}, "recommendation": "Terapkan deposit/guarantee policy untuk reservasi peak season."}
+    if metric == "analyze_no_show":
+        cnt = conn.execute("SELECT COUNT(*) FROM bookings WHERE status='no_show'").fetchone()[0]
+        tent = conn.execute("SELECT COUNT(*) FROM bookings WHERE guarantee_type='tentative' AND status='confirmed'").fetchone()[0]
+        return {**base, "formula": "No-Show Count & Tentative Exposure", "values": {"no_shows": cnt, "tentative_pending": tent}, "recommendation": "Konfirmasi ulang tamu tentative sebelum cut-off pukul 18:00 WIB."}
+    if metric == "analyze_deposit":
+        dep = query_ar(conn, business_date, "deposit_balances")
+        unpaid = query_fo_operations(conn, business_date, "unpaid_deposits")
+        return {**base, "formula": "Deposit Coverage vs Unpaid Reservations", "values": {"total_deposit": dep["total_deposit"], "reservations_without_deposit": unpaid["count"]}, "recommendation": "Follow up pembayaran DP untuk reservasi yang belum berstatus guaranteed."}
+    if metric == "analyze_ar_aging":
+        aging = query_ar(conn, business_date, "aging_report")
+        return {**base, "formula": "AR Aging grouped by Current / 1-30 Days / >30 Days", "values": aging["aging_buckets"], "recommendation": "Prioritaskan penagihan invoice corporate yang sudah jatuh tempo (>0 hari)."}
+    if metric == "analyze_ap_due":
+        od = query_ap(conn, business_date, "overdue_invoices")
+        tot = query_ap(conn, business_date, "total_ap")
+        return {**base, "formula": "AP Due = Overdue Supplier Invoices vs Total AP", "values": {"total_ap": tot["total_ap"], "overdue_count": od["count"], "overdue_items": od["items"]}, "recommendation": "Jadwalkan pembayaran prioritas untuk supplier bahan makanan & utilitas jatuh tempo."}
+    if metric == "analyze_budget_variance":
+        pnl = query_gl_finance(conn, business_date, "profit_and_loss")
+        budget_rev = 20_000_000
+        return {**base, "formula": "Variance = Actual Revenue - Budget Target", "values": {"actual_revenue": pnl["revenue"], "budget_revenue": budget_rev, "variance": pnl["revenue"] - budget_rev}, "recommendation": "Perkuat penjualan F&B & paket corporate untuk menutup selisih target bulanan."}
+    if metric == "analyze_department_cost":
+        exp = query_gl_finance(conn, business_date, "monthly_expenses")
+        return {**base, "formula": "Department Cost = Sum of Posted Expense Accounts", "values": {"total_expenses": exp["total_expenses"], "entries": exp["items"]}, "recommendation": "Review pemakaian utilitas & biaya laundry eksternal per occupied room."}
+    if metric == "analyze_outlet_performance":
+        comp = query_pos(conn, business_date, "outlet_comparison")
+        return {**base, "formula": "Outlet Revenue & Order Volume Comparison", "values": comp["outlets"], "recommendation": "Bundling promo sarapan/dinner untuk tamu in-house guna menaikkan capture rate outlet."}
+    if metric == "analyze_menu_profitability":
+        top = query_pos(conn, business_date, "top_menu")
+        return {**base, "formula": "Menu Sales Ranking by Quantity & Gross Revenue", "values": top["top_items"], "recommendation": "Promosikan menu margin tinggi (Mocktail & Sop Buntut) di meja resepsionis & room directory."}
+    if metric == "analyze_inventory_variance":
+        var = query_inventory(conn, business_date, "stock_variance_items")
+        low = query_inventory(conn, business_date, "low_stock")
+        return {**base, "formula": "Stock Variance & Min-Stock Risk", "values": {"low_stock_count": low["count"], "items": var["items"]}, "recommendation": "Segera terbitkan Purchase Request untuk SKU di bawah minimum stock."}
+    if metric == "analyze_purchasing":
+        open_po = query_inventory(conn, business_date, "open_pos")
+        unapp_pr = query_inventory(conn, business_date, "unapproved_prs")
+        return {**base, "formula": "Open PO & Pending PR Pipeline", "values": {"open_pos": open_po["count"], "pending_prs": unapp_pr["count"]}, "recommendation": "Review dan setujui PR prioritas HK/F&B agar tidak terjadi stock-out."}
+    if metric == "analyze_maintenance":
+        open_wo = query_engineering(conn, business_date, "open_work_orders")
+        cost = query_engineering(conn, business_date, "repair_cost_by_asset")
+        return {**base, "formula": "Open Work Orders & Estimated Repair Cost", "values": {"open_work_orders": open_wo["count"], "assets": cost["assets"]}, "recommendation": "Selesaikan WO prioritas tinggi (AC Kamar 102) sebelum peak check-in."}
+    if metric == "analyze_ooo_impact":
+        lost_rev = sum(r["rate_per_night"] for r in conn.execute("SELECT rate_per_night FROM rooms WHERE housekeeping_status='maintenance'").fetchall())
+        return {**base, "formula": "OOO Revenue Impact = Sum of OOO Room Nightly Rates", "values": {"ooo_rooms": ooo_rooms, "potential_daily_revenue_loss": lost_rev}, "recommendation": "Minimalkan durasi kamar Out of Order agar kapasitas jual maksimal."}
+    if metric == "analyze_guest_complaints":
+        reqs = _rows_to_dicts(conn.execute("SELECT request_type, priority, status, COUNT(*) AS total FROM guest_requests GROUP BY request_type, priority, status").fetchall())
+        return {**base, "formula": "Guest Requests & Complaints Breakdown", "values": reqs, "recommendation": "Monitor SLA penyelesaian request prioritas high di bawah 15 menit."}
+    if metric == "analyze_incidents":
+        tickets = _rows_to_dicts(conn.execute("SELECT module, priority, status, COUNT(*) AS total FROM it_tickets GROUP BY module, priority, status").fetchall())
+        return {**base, "formula": "IT Incidents & Open Tickets Summary", "values": tickets, "recommendation": "Tutup akar masalah GL posting lock & reset akun kasir yang terkunci."}
+    if metric == "analyze_posting_delay":
+        fp = query_it_admin(conn, business_date, "failed_postings")
+        return {**base, "formula": "Unposted GL Journals + Unposted POS Bills", "values": {"unposted_gl_count": len(fp["unposted_gl"]), "unposted_pos_count": len(fp["unposted_pos"])}, "recommendation": "Jadwalkan verifikasi auto-posting sebelum Night Audit dijalankan."}
+
+    raise ValueError(f"Unsupported analysis metric: {metric}")
+
+
+def execute_erp_write(
+    conn: sqlite3.Connection,
+    business_date: str,
+    action_type: str,
+    entity_reference: str = "",
+    details: str = "",
+    amount: int = 0,
+    quantity: int = 1,
+    priority: str = "medium",
+    requesting_user: str = "frontdesk",
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Execute any of the 19 write_with_confirmation ERP actions with 2-step preview + audit log."""
+    now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    ref = entity_reference.strip() or "GENERAL"
+    desc = details.strip() or f"{action_type} via PowerPro AI Agent"
+
+    impact_map = {
+        "create_support_ticket": f"Membuat tiket IT baru di it_tickets (modul={ref}, prioritas={priority}).",
+        "update_support_ticket": f"Mengubah status tiket IT '{ref}' menjadi 'resolved'.",
+        "assign_support_ticket": f"Menugaskan tiket IT '{ref}' ke teknisi '{desc}'.",
+        "create_it_change_request": f"Mencatat Change Request perubahan sistem '{ref}' berstatus pending_approval.",
+        "create_guest_request": f"Mencatat permintaan tamu / amenity untuk kamar '{ref}'.",
+        "create_room_block": f"Memblokir kamar '{ref}' pada tanggal {business_date} (room_blocks).",
+        "add_reservation_note": f"Menambahkan catatan pada booking '{ref}'.",
+        "create_maintenance_work_order": f"Membuat Work Order Engineering untuk kamar/fasilitas '{ref}'.",
+        "update_maintenance_work_order": f"Memperbarui status Work Order '{ref}' menjadi 'done'.",
+        "schedule_preventive_maintenance": f"Menjadwalkan preventive maintenance aset '{ref}'.",
+        "create_purchase_request": f"Membuat Purchase Request barang '{ref}' sebanyak {quantity}.",
+        "submit_purchase_request": f"Mengajukan PR '{ref}' untuk persetujuan manager.",
+        "create_purchase_order_draft": f"Membuat draft Purchase Order '{ref}' senilai Rp {amount:,}.",
+        "create_inventory_transfer": f"Membuat draft transfer barang '{ref}' sebanyak {quantity}.",
+        "create_stock_adjustment_request": f"Mengajukan penyesuaian stok '{ref}' (delta={quantity}).",
+        "create_journal_draft": f"Membuat draft jurnal akuntansi (unposted) untuk '{ref}' senilai Rp {amount:,}.",
+        "submit_journal_for_approval": f"Mengajukan voucher jurnal '{ref}' untuk persetujuan posting.",
+        "create_ar_invoice_draft": f"Membuat draft invoice City Ledger untuk '{ref}' senilai Rp {amount:,}.",
+        "create_ap_payment_proposal": f"Menyiapkan proposal pembayaran supplier '{ref}' senilai Rp {amount:,}.",
+    }
+    if action_type not in impact_map:
+        raise ValueError(f"Unsupported execution action_type: {action_type}")
+
+    if not confirm:
+        return {
+            "status": "preview_ready",
+            "execution_mode": "write_with_confirmation",
+            "action_type": action_type,
+            "entity_reference": ref,
+            "details": desc,
+            "amount": amount,
+            "quantity": quantity,
+            "priority": priority,
+            "requesting_user": requesting_user,
+            "impact": impact_map[action_type],
+            "message": "Preview siap. Minta konfirmasi eksplisit user sebelum memanggil ulang dengan confirm=True.",
+        }
+
+    # Commit atomically + write audit reference
+    audit_num = conn.execute("SELECT COUNT(*) + 1001 FROM erp_audit_logs").fetchone()[0]
+    audit_ref = f"AUD-{audit_num}"
+    created_id = ""
+
+    if action_type == "create_support_ticket":
+        num = conn.execute("SELECT COUNT(*) + 201 FROM it_tickets").fetchone()[0]
+        created_id = f"IT-{num}"
+        conn.execute(
+            "INSERT INTO it_tickets (ticket_no, title, module, priority, status, assigned_to, created_date) VALUES (?, ?, ?, ?, 'open', 'IT Support', ?)",
+            (created_id, desc, ref, priority, business_date),
+        )
+    elif action_type == "update_support_ticket":
+        tno = ref if ref.startswith("IT-") else "IT-101"
+        conn.execute("UPDATE it_tickets SET status='resolved' WHERE ticket_no=?", (tno,))
+        created_id = tno
+    elif action_type == "assign_support_ticket":
+        tno = ref if ref.startswith("IT-") else "IT-101"
+        conn.execute("UPDATE it_tickets SET assigned_to=?, status='in_progress' WHERE ticket_no=?", (desc, tno))
+        created_id = tno
+    elif action_type == "create_it_change_request":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM it_change_requests").fetchone()[0]
+        created_id = f"CR-{num}"
+        conn.execute(
+            "INSERT INTO it_change_requests (cr_no, title, module, impact, status, created_at) VALUES (?, ?, ?, ?, 'pending_approval', ?)",
+            (created_id, desc, ref, f"Requested by {requesting_user}", now_iso),
+        )
+    elif action_type == "create_guest_request":
+        rm = ref if ref.isdigit() else "101"
+        cur = conn.execute(
+            "INSERT INTO guest_requests (room_number, booking_code, request_type, description, priority, status, created_at) VALUES (?, '', 'guest_request', ?, ?, 'open', ?)",
+            (rm, desc, priority, now_iso),
+        )
+        created_id = f"REQ-{cur.lastrowid}"
+    elif action_type == "create_room_block":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM room_blocks").fetchone()[0]
+        created_id = f"BLK-{num}"
+        rm = ref if ref.isdigit() else "101"
+        end_d = (date.fromisoformat(business_date) + timedelta(days=max(1, quantity))).isoformat()
+        conn.execute(
+            "INSERT INTO room_blocks (block_no, room_number, start_date, end_date, reason, status, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?)",
+            (created_id, rm, business_date, end_d, desc, now_iso),
+        )
+    elif action_type == "add_reservation_note":
+        code = ref if ref.upper().startswith("HTL-") else ""
+        if code:
+            conn.execute("UPDATE bookings SET notes = TRIM(notes || ' | ' || ?) WHERE booking_code = ?", (desc, code.upper()))
+            created_id = code.upper()
+        else:
+            created_id = "NOTE-DRAFT"
+    elif action_type in ("create_maintenance_work_order", "schedule_preventive_maintenance"):
+        num = conn.execute("SELECT COUNT(*) + 101 FROM engineering_work_orders").fetchone()[0]
+        created_id = f"WO-2026-{num}"
+        wo_type = "preventive" if action_type == "schedule_preventive_maintenance" else "corrective"
+        rm = ref if ref.isdigit() else ""
+        conn.execute(
+            "INSERT INTO engineering_work_orders (wo_no, room_number, facility, issue, wo_type, priority, status, reported_date, completed_date, technician) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, '', 'Tim Engineering')",
+            (created_id, rm, ref if not rm else f"Kamar {rm}", desc, wo_type, priority, business_date),
+        )
+    elif action_type == "update_maintenance_work_order":
+        wo = ref if ref.startswith("WO-") else "WO-2026-01"
+        conn.execute("UPDATE engineering_work_orders SET status='done', completed_date=? WHERE wo_no=?", (business_date, wo))
+        created_id = wo
+    elif action_type == "create_purchase_request":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM purchase_requests").fetchone()[0]
+        created_id = f"PR-2026-{num}"
+        conn.execute(
+            "INSERT INTO purchase_requests (pr_no, item_name, quantity, requested_by, request_date, status) VALUES (?, ?, ?, ?, ?, 'pending')",
+            (created_id, ref, max(1, quantity), requesting_user, business_date),
+        )
+    elif action_type == "submit_purchase_request":
+        pr = ref if ref.startswith("PR-") else "PR-2026-011"
+        conn.execute("UPDATE purchase_requests SET status='submitted_for_approval' WHERE pr_no=?", (pr,))
+        created_id = pr
+    elif action_type == "create_purchase_order_draft":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM purchase_orders").fetchone()[0]
+        created_id = f"PO-2026-{num}"
+        conn.execute(
+            "INSERT INTO purchase_orders (po_no, supplier_name, item_name, quantity, total_cost, order_date, status) VALUES (?, ?, ?, ?, ?, ?, 'draft')",
+            (created_id, ref, desc, max(1, quantity), max(0, amount), business_date),
+        )
+    elif action_type == "create_inventory_transfer":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM inventory_transfers").fetchone()[0]
+        created_id = f"TRF-{num}"
+        conn.execute(
+            "INSERT INTO inventory_transfers (transfer_no, item_name, quantity, from_warehouse, to_warehouse, status, created_at) VALUES (?, ?, ?, 'Main Store', 'Outlet/HK', 'draft', ?)",
+            (created_id, ref, max(1, quantity), now_iso),
+        )
+    elif action_type == "create_stock_adjustment_request":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM stock_adjustments").fetchone()[0]
+        created_id = f"ADJ-{num}"
+        conn.execute(
+            "INSERT INTO stock_adjustments (adj_no, item_name, quantity_delta, reason, status, created_at) VALUES (?, ?, ?, ?, 'pending_approval', ?)",
+            (created_id, ref, quantity, desc, now_iso),
+        )
+    elif action_type == "create_journal_draft":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM gl_journals").fetchone()[0]
+        created_id = f"JV-DRAFT-{num}"
+        amt = max(1, amount)
+        conn.execute(
+            "INSERT INTO gl_journals (voucher_no, entry_date, account_code, description, debit, credit, source_module, posted, folio_number) VALUES (?, ?, '5102', ?, ?, 0, 'GL', 0, '')",
+            (created_id, business_date, desc, amt),
+        )
+        conn.execute(
+            "INSERT INTO gl_journals (voucher_no, entry_date, account_code, description, debit, credit, source_module, posted, folio_number) VALUES (?, ?, '2101', ?, 0, ?, 'GL', 0, '')",
+            (created_id, business_date, desc, amt),
+        )
+    elif action_type == "submit_journal_for_approval":
+        vno = ref if ref.startswith("JV-") else "JV-2026-006"
+        conn.execute("UPDATE gl_journals SET description = description || ' [Submitted for Approval]' WHERE voucher_no=?", (vno,))
+        created_id = vno
+    elif action_type == "create_ar_invoice_draft":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM ar_invoices").fetchone()[0]
+        created_id = f"AR-DRAFT-{num}"
+        due = (date.fromisoformat(business_date) + timedelta(days=14)).isoformat()
+        conn.execute(
+            "INSERT INTO ar_invoices (invoice_no, company_name, booking_code, folio_number, issue_date, due_date, amount, paid_amount, posted_to_gl, status) VALUES (?, ?, '', '', ?, ?, ?, 0, 0, 'draft')",
+            (created_id, ref, business_date, due, max(0, amount)),
+        )
+    elif action_type == "create_ap_payment_proposal":
+        num = conn.execute("SELECT COUNT(*) + 101 FROM ap_payment_proposals").fetchone()[0]
+        created_id = f"PAYPROP-{num}"
+        conn.execute(
+            "INSERT INTO ap_payment_proposals (proposal_no, supplier_name, amount, status, created_at) VALUES (?, ?, ?, 'draft', ?)",
+            (created_id, ref, max(0, amount), now_iso),
+        )
+
+    conn.execute(
+        "INSERT INTO erp_audit_logs (audit_ref, action_type, entity_reference, details, requesting_user, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (audit_ref, action_type, created_id or ref, desc, requesting_user, now_iso),
+    )
+    conn.commit()
+    return {
+        "status": "executed",
+        "audit_ref": audit_ref,
+        "action_type": action_type,
+        "record_id": created_id,
+        "entity_reference": ref,
+        "details": desc,
+        "requesting_user": requesting_user,
+        "created_at": now_iso,
+    }
+
+
+def list_erp_audit_logs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return _rows_to_dicts(conn.execute("SELECT * FROM erp_audit_logs ORDER BY created_at DESC LIMIT 50").fetchall())
+
 

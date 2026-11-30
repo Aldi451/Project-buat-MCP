@@ -20,6 +20,9 @@ from pydantic import BaseModel
 
 from hotel_mcp.powerpro_erp import (
     ensure_erp_schema_and_seed,
+    execute_erp_write,
+    list_erp_audit_logs,
+    query_analysis,
     query_ap,
     query_ar,
     query_engineering,
@@ -29,6 +32,7 @@ from hotel_mcp.powerpro_erp import (
     query_inventory,
     query_it_admin,
     query_pos,
+    query_troubleshooting,
 )
 
 DEFAULT_DB_PATH = Path.cwd() / "data" / "hotel.db"
@@ -1643,3 +1647,46 @@ class HotelStorage:
         bdate = self.get_business_date()
         with self._connect() as conn:
             return query_it_admin(conn, bdate, query_type, folio_number, username)
+
+    def troubleshoot_issue(self, scenario: str, target_id: str = "") -> dict[str, Any]:
+        bdate = self.get_business_date()
+        with self._connect() as conn:
+            return query_troubleshooting(conn, bdate, scenario, target_id)
+
+    def analyze_hotel_metrics(
+        self, metric: str, start_date: str = "", end_date: str = ""
+    ) -> dict[str, Any]:
+        bdate = self.get_business_date()
+        with self._connect() as conn:
+            return query_analysis(conn, bdate, metric, start_date, end_date)
+
+    def execute_erp_action(
+        self,
+        action_type: str,
+        entity_reference: str = "",
+        details: str = "",
+        amount: int = 0,
+        quantity: int = 1,
+        priority: str = "medium",
+        requesting_user: str = "frontdesk",
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        bdate = self.get_business_date()
+        with self._connect() as conn:
+            return execute_erp_write(
+                conn,
+                bdate,
+                action_type=action_type,
+                entity_reference=entity_reference,
+                details=details,
+                amount=amount,
+                quantity=quantity,
+                priority=priority,
+                requesting_user=requesting_user,
+                confirm=confirm,
+            )
+
+    def list_erp_audit_logs(self) -> list[dict[str, Any]]:
+        self.ensure_initialized()
+        with self._connect() as conn:
+            return list_erp_audit_logs(conn)

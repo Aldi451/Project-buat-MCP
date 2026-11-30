@@ -22,6 +22,8 @@ from urllib import request as urllib_request
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from hotel_mcp.dataset_loader import CORE_INTENT_TO_MCP, match_dataset_prompt
+
 
 def _rp(n: int | float) -> str:
     return f"Rp {int(round(n)):,}"
@@ -266,6 +268,25 @@ async def _execute_pending(
             "mode": pending.get("mode", "mcp-agent"),
         }
 
+    if kind == "execute_erp_action":
+        params = dict(pending["tool_args"])
+        params["confirm"] = True
+        res = await _call_mcp_tool(session, trace, "execute_erp_action", params)
+        return {
+            "reply": (
+                f"Aksi **{res['action_type']}** berhasil dieksekusi!\n"
+                f"- Record ID: **{res['record_id']}**\n"
+                f"- Audit Reference: **`{res['audit_ref']}`**\n"
+                f"- Detail: {res['details']}\n"
+                f"- Pelaksana: `{res['requesting_user']}` ({res['created_at']})"
+            ),
+            "pending_action": None,
+            "refresh_dashboard": True,
+            "trace": trace,
+            "context": context,
+            "mode": pending.get("mode", "mcp-agent"),
+        }
+
     raise ValueError(f"Unsupported pending action kind: {kind}")
 
 
@@ -429,6 +450,109 @@ async def _run_builtin_agent(
             "mode": mode,
         }
 
+    # --- 0. SECURITY GUARDRAILS (README.txt policy) ---
+    if re.search(r"\b(select\s+.+\s+from|drop\s+table|delete\s+from|truncate\s+table|alter\s+table)\b", lower):
+        return _ok("Akses SQL bebas ke database produksi ditolak demi keamanan. Silakan ajukan pertanyaan operasional dan saya akan memanggil MCP tool tervalidasi.")
+    if re.search(r"\b(tampilkan\s+password|api\s*token|secret\s*key|cvv\s+kartu)\b", lower):
+        return _ok("Demi privasi dan keamanan, agen dilarang meminta atau menampilkan password, API token, maupun data kartu pembayaran sensitif.")
+
+    # --- 0b. GLOSSARY & EXACT DATASET ROUTER (200 glossary + 900 exact prompts) ---
+    async def _dispatch_dataset_match(match_obj: dict[str, Any]) -> dict[str, Any]:
+        rec = match_obj["record"]
+        rtype = rec.get("record_type")
+        if rtype in ("core_intent", "prompt_variant") and rec.get("intent") in CORE_INTENT_TO_MCP:
+            tool_name, qtype_spec = CORE_INTENT_TO_MCP[rec["intent"]]
+            args: dict[str, Any] = {}
+            if ":" in qtype_spec:
+                qtype, preset = qtype_spec.split(":", 1)
+                args["query_type"] = qtype
+                args["query"] = preset
+            else:
+                args["query_type"] = qtype_spec
+                if tool_name == "fo_operations_query":
+                    if qtype_spec == "search_guest":
+                        args["query"] = _extract_guest_name(message) or ""
+                    elif qtype_spec == "search_code":
+                        args["query"] = _extract_first_booking_code(message) or ""
+                    elif qtype_spec == "folio_lookup":
+                        args["query"] = _extract_folio_number(message) or _extract_first_booking_code(message) or context.get("last_booking_code", "")
+                    elif qtype_spec == "room_history":
+                        args["query"] = _extract_room_number(message) or context.get("last_room_number", "301")
+                elif tool_name == "gl_finance_query":
+                    if qtype_spec == "voucher_lookup":
+                        args["voucher_no"] = _extract_voucher_no(message) or ""
+                    elif qtype_spec == "account_transactions":
+                        args["account_code"] = _extract_account_code(message) or ""
+                elif tool_name == "pos_query" and qtype_spec == "bill_lookup":
+                    args["bill_no"] = _extract_bill_no(message) or ""
+                elif tool_name == "engineering_query" and qtype_spec == "repair_history":
+                    args["room_number"] = _extract_room_number(message) or ""
+                elif tool_name == "it_admin_query" and qtype_spec == "errors_by_folio":
+                    args["folio_number"] = _extract_folio_number(message) or context.get("last_folio_number", "FOL-")
+            res = await _call_mcp_tool(session, trace, tool_name, args)
+            return _ok(_fmt_erp_response(f"{rec['department']} — {rec['intent'].replace('_', ' ').title()}", res))
+
+        if rtype == "troubleshooting":
+            target = _extract_folio_number(message) or _extract_first_booking_code(message) or _extract_room_number(message) or ""
+            res = await _call_mcp_tool(
+                session, trace, "troubleshoot_issue", {"scenario": rec["required_tool"], "target_id": target}
+            )
+            return _ok(_fmt_erp_response(f"Troubleshooting ({rec['department']}) — {rec['required_tool']}", res))
+
+        if rtype == "analysis":
+            res = await _call_mcp_tool(
+                session, trace, "analyze_hotel_metrics", {"metric": rec["required_tool"], "start_date": business_date, "end_date": business_date}
+            )
+            return _ok(_fmt_erp_response(f"Analisis Manajemen — {rec['required_tool']}", res))
+
+        action_type = rec["required_tool"]
+        ref = (
+            _extract_first_booking_code(message)
+            or _extract_folio_number(message)
+            or _extract_room_number(message)
+            or rec["department"]
+        )
+        amt = _extract_any_amount(message) or 250_000
+        tool_args = {
+            "action_type": action_type,
+            "entity_reference": ref,
+            "details": message.strip(),
+            "amount": amt,
+            "quantity": 1,
+            "priority": "high" if "prioritas" in lower or "urgent" in lower else "medium",
+            "requesting_user": "frontdesk",
+            "confirm": False,
+        }
+        preview = await _call_mcp_tool(session, trace, "execute_erp_action", tool_args)
+        return _ok(
+            (
+                f"Draft eksekusi **`{action_type}`** (`{rec['department']}`) siap:\n"
+                f"- Target / Referensi: **{preview['entity_reference']}**\n"
+                f"- Dampak: {preview['impact']}\n"
+                f"- Mode: `write_with_confirmation` (wajib persetujuan user).\n\n"
+                "Silakan klik **Konfirmasi & Simpan** (atau balas `ya`) untuk mengeksekusi & mencatat Audit Log."
+            ),
+            pending={
+                "kind": "execute_erp_action",
+                "title": f"Konfirmasi {action_type}",
+                "summary": preview,
+                "tool_args": tool_args,
+                "mode": mode,
+            },
+        )
+
+    ds_match = match_dataset_prompt(message)
+    if ds_match is not None and ds_match["match_type"] == "glossary":
+        rec = ds_match["record"]
+        gl = await _call_mcp_tool(session, trace, "glossary_lookup", {"query": rec["term"]})
+        item = gl["matches"][0] if gl.get("matches") else rec
+        return _ok(
+            f"**Glosarium Perhotelan — {item['term']}** (`{item['department']}`)\n"
+            f"- **Definisi:** {item['definition']}"
+        )
+    if ds_match is not None and ds_match["match_type"] == "exact_prompt":
+        return await _dispatch_dataset_match(ds_match)
+
     # --- A. ACTION COMMANDS (Night Audit, Cancel, C/I, C/O, Extend, Payment, Charge, HK Update, Booking) ---
     if re.search(r"\bnight\s*audit\b|\bend\s*of\s*day\b|\btutup\s*hari\b", lower):
         mark_ns = bool(re.search(r"no.?show", lower))
@@ -520,11 +644,14 @@ async def _run_builtin_agent(
             context["last_room_number"] = room_num
             return _ok(f"Status Housekeeping Kamar **{res['room_number']}** diubah menjadi **{res['housekeeping_status']}**.", refresh=True)
 
-    # Create Reservation / Walk-in (must contain guest name or explicit reservation creation intent, not query questions)
+    # Create Reservation / Walk-in (must contain guest name or explicit reservation creation intent, not ERP draft/block requests)
     if (
         re.search(r"\b(buatkan|buat|bikin|daftarkan|create)\b", lower)
         and re.search(r"\b(reservasi|reservation|booking|walk[\s_-]?in|kamar)\b", lower)
-        and not re.search(r"rekap|laporan|daftar|ringkasan|preventive", lower)
+        and not re.search(
+            r"rekap|laporan|daftar|ringkasan|preventive|room\s*block|work\s*order|tiket|jurnal|invoice|purchase|penyesuaian|transfer|proposal|change\s*request|catatan\s+pada\s+reservasi|permintaan\s+amenity",
+            lower,
+        )
     ):
         guest_name = _extract_guest_name(message)
         if not guest_name:
@@ -870,9 +997,12 @@ async def _run_builtin_agent(
         c = rack["counts"]
         return _ok(f"Status **PowerFO Room Rack** ({business_date}): VC={c['VC']}, VD={c['VD']}, OC={c['OC']}, OD={c['OD']}, OO={c['OO']}.")
 
+    if ds_match is not None:
+        return await _dispatch_dataset_match(ds_match)
+
     return _ok(
-        "Halo! Saya **PowerPro Enterprise AI Agent** yang terhubung ke **29 MCP Tools** (`hotel-mcp`). "
-        "Kamu bisa tanya soal **FO/Reservasi, Housekeeping, OTA, AR, AP, General Ledger, POS F&B, Inventory, Engineering, dan IT Support** "
+        "Halo! Saya **PowerPro Enterprise AI Agent** yang terhubung ke **33 MCP Tools** (`hotel-mcp`). "
+        "Kamu bisa tanya soal **FO/Reservasi, Housekeeping, OTA, AR, AP, General Ledger, POS F&B, Inventory, Engineering, IT Support, Glosarium 200 istilah, Troubleshooting, dan Analisis Manajemen** "
         "— atau beri perintah langsung seperti *\"buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam di kamar deluxe harga kamar 350k sudah include breakfast\"*."
     )
 
