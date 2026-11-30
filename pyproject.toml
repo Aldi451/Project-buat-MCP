@@ -27,6 +27,9 @@ hotel-web = "hotel_mcp.web:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+hotel_mcp = ["datasets/*.jsonl", "datasets/*.txt"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

@@ -404,10 +404,10 @@ DASHBOARD_HTML = r"""<!doctype html>
         </div>
         <div class="agent-chips">
           <button class="chip" onclick="usePrompt('buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam di kamar deluxe harga kamar 350k sudah include breakfast')">+ Rifaldi 350k + Breakfast</button>
-          <button class="chip" onclick="usePrompt('Tampilkan daftar tamu yang sedang menginap hari ini.')">In-House</button>
-          <button class="chip" onclick="usePrompt('Tampilkan laporan Profit and Loss bulan ini.')">P&amp;L</button>
-          <button class="chip" onclick="usePrompt('Tampilkan daftar stok barang yang hampir habis.')">Low Stock</button>
-          <button class="chip" onclick="usePrompt('Analisis penyebab error berdasarkan log sistem dan berikan rekomendasi penyelesaiannya.')">IT Audit</button>
+          <button class="chip" onclick="usePrompt('Apa itu Room Blocking?')">Glosarium</button>
+          <button class="chip" onclick="usePrompt('Analisis tren occupancy untuk periode yang dipilih.')">Analisis Occ%</button>
+          <button class="chip" onclick="usePrompt('Tolong analisis masalah ini: ota reservation tidak masuk pms.')">Troubleshoot OTA</button>
+          <button class="chip" onclick="usePrompt('Tolong buat tiket bantuan it.')">Buat Tiket IT</button>
           <button class="chip" onclick="usePrompt('jalankan night audit')">Night Audit</button>
         </div>
         <div id="agentMsgs" class="agent-msgs">
@@ -892,7 +892,11 @@ DASHBOARD_HTML = r"""<!doctype html>
         const s = pending.summary || {};
         const detail = pending.kind === "create_booking"
           ? `${esc(s.guest_name)} • Kamar ${esc(s.room_number)} (${esc(s.room_type)}) • ${esc(s.check_in)} s/d ${esc(s.check_out)} • ${rp(s.estimated_total)}`
-          : JSON.stringify(s);
+          : pending.kind === "execute_erp_action"
+            ? `${esc(s.action_type)} • Ref: ${esc(s.entity_reference)} • ${esc(s.impact)}`
+            : pending.kind === "run_night_audit"
+              ? `Business Date: ${esc(s.audit_date)} (tutup hari & rollover +1 hari)`
+              : JSON.stringify(s);
         html += `
           <div class="confirm-box">
             <div style="font-weight:700;color:var(--accent);margin-bottom:4px">${esc(pending.title || "Konfirmasi Aksi")}</div>

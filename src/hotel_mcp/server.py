@@ -21,6 +21,7 @@ from typing import Any, Literal
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
+from hotel_mcp.dataset_loader import load_dataset, lookup_glossary_terms
 from hotel_mcp.db import (
     AvailableRoom,
     Booking,
@@ -565,6 +566,8 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             "monthly_payments",
             "duplicate_invoices",
             "summary_by_supplier",
+            "supplier_purchase_history",
+            "ap_by_period",
         ],
         supplier: str = "",
     ) -> dict[str, Any]:
@@ -650,6 +653,8 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             "unapproved_prs",
             "stock_movements",
             "inventory_valuation",
+            "stock_variance_items",
+            "active_suppliers",
         ],
         item_name: str = "",
     ) -> dict[str, Any]:
@@ -673,6 +678,10 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             "repair_history",
             "preventive_maintenance",
             "monthly_damage_report",
+            "overdue_preventive_assets",
+            "high_priority_work_orders",
+            "repair_cost_by_asset",
+            "utility_incidents",
         ],
         room_number: str = "",
     ) -> dict[str, Any]:
@@ -708,6 +717,151 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         """Run PowerPro IT Support, DB health, log audit, failed posting & ticket queries (Q90-Q100)."""
         return storage.it_admin_query(
             query_type=query_type, folio_number=folio_number, username=username
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Hotel Hospitality Glossary Lookup",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def glossary_lookup(query: str = "") -> dict[str, Any]:
+        """Look up definitions across the 200+ hotel operations glossary terms."""
+        return lookup_glossary_terms(query=query)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="PowerPro Read-Only Troubleshooting Diagnostics",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def troubleshoot_issue(
+        scenario: Literal[
+            "check_ota_sync",
+            "compare_rate_mapping",
+            "detect_double_booking",
+            "inspect_room_inventory",
+            "compare_room_status",
+            "inspect_folio_ledger",
+            "reconcile_cashier",
+            "compare_deposit_sources",
+            "reconcile_ar_gl",
+            "reconcile_room_revenue",
+            "inspect_pos_posting",
+            "detect_duplicate_transaction",
+            "find_duplicate_invoice",
+            "check_database_connection",
+            "diagnose_login",
+            "diagnose_printer",
+            "inspect_backup_job",
+            "diagnose_pms_performance",
+            "diagnose_api_timeout",
+            "analyze_firebird_error",
+        ],
+        target_id: str = "",
+    ) -> dict[str, Any]:
+        """Run read-only diagnostic checks across PMS, OTA, Folio, GL, POS, AP/AR, and IT systems."""
+        return storage.troubleshoot_issue(scenario=scenario, target_id=target_id)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Hotel Management KPI & Trend Analysis",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def analyze_hotel_metrics(
+        metric: Literal[
+            "analyze_occupancy",
+            "analyze_adr",
+            "analyze_revpar",
+            "analyze_channel_mix",
+            "analyze_cancellation",
+            "analyze_no_show",
+            "analyze_deposit",
+            "analyze_ar_aging",
+            "analyze_ap_due",
+            "analyze_budget_variance",
+            "analyze_department_cost",
+            "analyze_outlet_performance",
+            "analyze_menu_profitability",
+            "analyze_inventory_variance",
+            "analyze_purchasing",
+            "analyze_maintenance",
+            "analyze_ooo_impact",
+            "analyze_guest_complaints",
+            "analyze_incidents",
+            "analyze_posting_delay",
+        ],
+        start_date: str = "",
+        end_date: str = "",
+    ) -> dict[str, Any]:
+        """Run read-only management analytics with formulas, data sources, and recommendations."""
+        return storage.analyze_hotel_metrics(
+            metric=metric, start_date=start_date, end_date=end_date
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="PowerPro ERP Write Execution (2-Step Confirmation + Audit Log)",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
+        )
+    )
+    def execute_erp_action(
+        action_type: Literal[
+            "create_support_ticket",
+            "update_support_ticket",
+            "assign_support_ticket",
+            "create_it_change_request",
+            "create_guest_request",
+            "create_room_block",
+            "add_reservation_note",
+            "create_maintenance_work_order",
+            "update_maintenance_work_order",
+            "schedule_preventive_maintenance",
+            "create_purchase_request",
+            "submit_purchase_request",
+            "create_purchase_order_draft",
+            "create_inventory_transfer",
+            "create_stock_adjustment_request",
+            "create_journal_draft",
+            "submit_journal_for_approval",
+            "create_ar_invoice_draft",
+            "create_ap_payment_proposal",
+        ],
+        entity_reference: str = "",
+        details: str = "",
+        amount: int = 0,
+        quantity: int = 1,
+        priority: Literal["low", "medium", "high"] = "medium",
+        requesting_user: str = "frontdesk",
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Execute a PowerPro ERP write/draft workflow with mandatory 2-step confirmation and audit logging.
+
+        Step 1 (confirm=False): returns a preview + impact summary without writing to DB.
+        Step 2 (confirm=True): commits the record and creates an `AUD-xxxx` audit log reference.
+        """
+        return storage.execute_erp_action(
+            action_type=action_type,
+            entity_reference=entity_reference,
+            details=details,
+            amount=amount,
+            quantity=quantity,
+            priority=priority,
+            requesting_user=requesting_user,
+            confirm=confirm,
         )
 
     # ==================================================================
@@ -808,6 +962,27 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             "audits": [a.model_dump() for a in storage.list_night_audits()],
         }
         return json.dumps(payload, indent=2, ensure_ascii=False)
+
+    @mcp.resource(
+        "hotel://glossary",
+        name="hotel_glossary",
+        title="Hotel Operations Glossary (200 Terms)",
+        description="Read-only hospitality glossary from hotel_mcp_dataset_1100.jsonl.",
+        mime_type="application/json",
+    )
+    def get_glossary_resource() -> str:
+        ds = load_dataset()
+        return json.dumps(ds["glossary"], indent=2, ensure_ascii=False)
+
+    @mcp.resource(
+        "hotel://audit-logs",
+        name="hotel_audit_logs",
+        title="PowerPro ERP Write Audit Trail",
+        description="Audit references (AUD-xxxx) recorded by confirmed ERP write actions.",
+        mime_type="application/json",
+    )
+    def get_audit_logs_resource() -> str:
+        return json.dumps(storage.list_erp_audit_logs(), indent=2, ensure_ascii=False)
 
     # ==================================================================
     # 3. PROMPTS — Reusable Front-Desk Prompt Template
