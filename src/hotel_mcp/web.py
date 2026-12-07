@@ -1,13 +1,14 @@
-"""hotel_mcp.web — PowerFO-inspired Hotel Front Office Web Dashboard.
+"""hotel_mcp.web — PowerFO-inspired Hotel Front Office Web Dashboard (dengan login & AI chat).
 
-Replicates core PowerFO (Power Pro Front Office) workflows on top of the exact
-same SQLite database (`hotel.db`) used by `hotel-mcp`:
-- Room Rack (VC / VD / OC / OD / OO) & 7-Day Visual Density Chart
-- Reservations & Walk-In Registration (+ Extend Stay & No-Show)
-- FO Cashier / Guest Folio (Post Extra Charges, Record Payments/DP, Invoice 11% PPN)
-- Housekeeping & Runner (Guest Requests / Maintenance Work Orders / Lost & Found)
-- Guest CRM (VIP Tier & Stay History)
-- Night Audit / End of Day (ADR, RevPAR, Revenue Snapshot, Business Date Rollover)
+Login default:
+    user id: ADMIN
+    password: pps88
+
+Chat AI (PowerFO AI Agent) diakses melalui ikon kolom komentar (💬) di pojok kanan
+atas topbar. Klik ikon tersebut untuk membuka/menutup panel chat di kanan.
+
+Semua end-point API tetap didukung oleh storage `hotel-mcp` (SQLite) dan agent MCP
+yang sama, sekarang dilindungi oleh sesi login.
 
 Run with:
     .venv/bin/hotel-web --port 8850 --db-path ./data/hotel.db
@@ -16,17 +17,231 @@ Run with:
 from __future__ import annotations
 
 import argparse
+import secrets
+import time
 from pathlib import Path
 
 import uvicorn
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 from hotel_mcp.agent import run_agent_turn
 from hotel_mcp.db import HotelStorage, parse_iso_date
 
+# ---------------------------------------------------------------------------
+# Sesi / auth (sederhana, in-memory + cookie)
+# ---------------------------------------------------------------------------
+SESSIONS: dict[str, dict] = {}
+SESSION_TTL_SEC = 60 * 60 * 8  # 8 jam
+ADMIN_USERID = "ADMIN"
+ADMIN_PASSWORD = "pps88"
+
+PUBLIC_PATHS = {"/login", "/api/login", "/api/logout", "/favicon.ico"}
+
+
+class AuthMiddleware(BaseHTTPMiddleware):
+    """Melindungi semua rute kecuali halaman login / API login / logout."""
+
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        if path in PUBLIC_PATHS or path.startswith("/static/"):
+            return await call_next(request)
+
+        sid = request.cookies.get("session_id")
+        sess = SESSIONS.get(sid) if sid else None
+        now = time.time()
+        if not sess or now - sess.get("ts", 0) > SESSION_TTL_SEC:
+            if path.startswith("/api/"):
+                return JSONResponse(
+                    {"error": "not_authenticated", "login_required": True},
+                    status_code=401,
+                )
+            return RedirectResponse("/login", status_code=302)
+
+        sess["ts"] = now
+        request.state.user = sess["user"]
+        response = await call_next(request)
+        return response
+
+
+def _require_user(request: Request):
+    user = getattr(request.state, "user", None)
+    if not user:
+        return JSONResponse({"error": "not_authenticated"}, status_code=401)
+    return None
+
+# ---------------------------------------------------------------------------
+# HTML — Halaman Login
+# ---------------------------------------------------------------------------
+LOGIN_HTML = r"""<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Masuk — Power Pro Hotel System</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    html, body { margin: 0; height: 100%; background: #ffffff; color: #111827; overflow-x: hidden; }
+    body { display: flex; align-items: center; justify-content: center; padding: 24px; }
+
+    /* decorative big flower bottom-left */
+    .flower-big {
+      position: fixed; left: 0; bottom: 0; z-index: 0; opacity: 0.85;
+      width: min(260px, 40vw); height: auto; max-width: 90vw;
+    }
+    .flower-big circle.petal { fill: #22d3ee; }
+    .flower-big circle.center { fill: #0ea5e9; }
+
+    .card {
+      background: #f8fafc; border-radius: 20px;
+      padding: 40px 32px 36px; width: min(90vw, 460px); box-shadow: 0 32px 64px rgba(0,0,0,.16);
+      position: relative; z-index: 10; border: 1px solid #e2e8f0;
+    }
+
+    /* centered header: logo above title */
+    .header { text-align: center; margin-bottom: 6px; }
+    .logo { width: 64px; height: 64px; border-radius: 50%; background: #0ea5e9;
+      margin: 0 auto 14px auto; display: grid; place-items: center; }
+    .logo circle.petal { fill: #22d3ee; }
+    .logo circle.center { fill: #0ea5e9; }
+    .brand-title { font-weight: 800; font-size: 19px; letter-spacing: .2px; margin: 0; text-align: center; }
+
+    .copyright { font-size: 11px; color: #6b7280; line-height: 1.7; margin-top: 10px; word-wrap: break-word; text-align: left; }
+    .registered { font-size: 11px; color: #6b7280; margin-top: 16px; text-align: left; }
+    .login-title { font-weight: 800; font-size: 18px; text-align: center; margin: 28px 0 22px; letter-spacing: .3px; }
+
+    label { display: block; font-size: 12.5px; color: #374151; margin-bottom: 8px; font-weight: 700; margin-top: 16px; text-align: left; }
+    input { width: 100%; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: 10px;
+      padding: 12px 14px; font-size: 15px; text-transform: uppercase; }
+    input::placeholder { color: #9ca3af; }
+    input[type="password"] { text-transform: none; }
+    input:focus { outline: 0; border-color: #0ea5e9; box-shadow: 0 0 0 3px rgba(14,165,230,.14); }
+
+    .btn-row { display: flex; gap: 14px; margin-top: 32px; flex-wrap: wrap; }
+    button { border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 18px; font-size: 14px;
+      font-weight: 800; cursor: pointer; background: #fff; color: #111827; flex: 1 1 45%; min-width: 130px; }
+    button.login { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.login:hover { background: #0284c7; }
+    button.exit:hover { background: #f1f5f9; }
+
+    .err { color: #dc2626; font-size: 12.5px; font-weight: 700; text-align: center; margin-top: 14px; display: none; }
+
+    .footer-rest {
+      position: fixed; right: 20px; bottom: 18px; z-index: 5;
+      font-size: 9.5px; color: #9ca3af; text-align: right; line-height: 1.55;
+      max-width: 42vw; word-wrap: break-word; overflow-wrap: break-word;
+    }
+    .footer-rest b { color: #111827; }
+
+    /* small screens */
+    @media (max-width: 480px) {
+      body { padding: 16px; }
+      .flower-big { display: none; }
+      .card { padding: 32px 22px 28px; width: min(94vw, 400px); border-radius: 16px; }
+      .logo { width: 52px; height: 52px; margin-bottom: 12px; }
+      .brand-title { font-size: 17px; }
+      .copyright { font-size: 10.5px; margin-top: 8px; }
+      .registered { font-size: 10.5px; margin-top: 14px; }
+      .login-title { font-size: 17px; margin: 24px 0 18px; }
+      label { font-size: 12px; margin-top: 14px; }
+      input { padding: 11px 13px; font-size: 14px; }
+      .btn-row { flex-direction: column; gap: 10px; margin-top: 28px; }
+      button { flex: 1 1 100%; min-width: 0; width: 100%; padding: 12px; }
+      .footer-rest { font-size: 9px; max-width: 80vw; right: 12px; bottom: 10px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- big decorative flower bottom-left -->
+  <svg class="flower-big" viewBox="0 0 210 210" xmlns="http://www.w3.org/2000/svg">
+    <circle class="petal" cx="105" cy="62" r="26" />
+    <circle class="petal" cx="105" cy="148" r="26" />
+    <circle class="petal" cx="62" cy="105" r="26" />
+    <circle class="petal" cx="148" cy="105" r="26" />
+    <circle class="center" cx="105" cy="105" r="20" />
+  </svg>
+
+  <div class="card">
+    <div class="header">
+      <svg class="logo" viewBox="0 0 56 56" xmlns="http://www.w3.org/2000/svg">
+        <circle class="petal" cx="28" cy="15" r="9" />
+        <circle class="petal" cx="28" cy="41" r="9" />
+        <circle class="petal" cx="15" cy="28" r="9" />
+        <circle class="petal" cx="41" cy="28" r="9" />
+        <circle class="center" cx="28" cy="28" r="7" />
+      </svg>
+      <div class="brand-title">Power Pro Hotel System</div>
+    </div>
+    <div class="copyright">Copyright by<br>P.T. Infotek Jaya Makmur<br>1999-2026<br>www.powerpro.id<br>demo version</div>
+    <div class="registered">Registered to</div>
+    <div class="login-title">Login</div>
+
+    <form id="loginForm" novalidate>
+      <div><label>User</label><input id="userid" autocapitalize="characters" autocomplete="off" /></div>
+      <div><label>Password</label><input id="password" type="password" autocomplete="off" /></div>
+      <div class="err" id="loginErr">User ID atau password salah.</div>
+      <div class="btn-row">
+        <button class="login" type="submit">Login</button>
+        <button type="button" class="exit" onclick="location.reload()">Exit</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="footer-rest">
+    <b>Power Pro Restaurant System</b><br>
+    Copy right &copy; 1999-2026 P.T. Infotek Jaya Makmur. All rights reserved.<br>
+    Version 8.5.2304.134<br>
+    https://www.powerpro.id
+  </div>
+
+  <script>
+    (function(){
+      var form = document.getElementById("loginForm");
+      var err = document.getElementById("loginErr");
+      var userid = document.getElementById("userid");
+
+      // auto capslock untuk pengisian user id
+      userid.addEventListener("input", function(){
+        userid.value = userid.value.toUpperCase();
+      });
+
+      form.addEventListener("submit", async function(e){
+        e.preventDefault();
+        err.style.display = "none";
+        try {
+          var res = await fetch("/api/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({userid: userid.value, password: document.getElementById("password").value}),
+            credentials: "include",
+          });
+          var data = await res.json();
+          if (!res.ok) {
+            err.style.display = "block";
+            err.textContent = data.error || "User ID atau password salah.";
+            return;
+          }
+          location.replace("/");
+        } catch (ex) {
+          err.style.display = "block";
+          err.textContent = "Gagal terhubung ke server. Coba lagi.";
+          console.error(ex);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
+"""
+
+# ---------------------------------------------------------------------------
+# HTML — Dashboard (diproyeksi setelah login)
+# ---------------------------------------------------------------------------
 DASHBOARD_HTML = r"""<!doctype html>
 <html lang="id">
 <head>
@@ -38,28 +253,116 @@ DASHBOARD_HTML = r"""<!doctype html>
       --bg: #080d1a; --surface: #0f172a; --card: #111827; --border: #233046;
       --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
       --green: #34d399; --amber: #fbbf24; --red: #f87171; --orange: #fb923c; --purple: #a78bfa;
+      --topbar-h: 56px;
     }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; }
+
+    /* ========== TOPBAR ========== */
     .topbar {
-      background: #0c1425; border-bottom: 1px solid var(--border);
-      padding: 12px 22px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      position: sticky; top: 0; z-index: 60;
+      background: #0f172a; border-bottom: 1px solid var(--border);
+      height: var(--topbar-h);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 22px; flex-wrap: wrap; gap: 10px; backdrop-filter: blur(6px);
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 11px; }
     .logo {
       background: linear-gradient(135deg, #2563eb, #06b6d4); color: #fff;
-      font-weight: 800; padding: 6px 10px; border-radius: 8px; font-size: 14px; letter-spacing: .4px;
+      font-weight: 800; padding: 6px 11px; border-radius: 8px; font-size: 14px; letter-spacing: .4px;
     }
-    .title { font-weight: 700; font-size: 17px; }
+    .title { font-weight: 700; font-size: 16px; }
     .sub { color: var(--muted); font-size: 12px; }
+
+    .topbar-center { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
     .bdate-pill {
       background: #172554; border: 1px solid #1d4ed8; color: #93c5fd;
       padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 700;
     }
-    .wrap { max-width: 1320px; margin: 0 auto; padding: 18px 22px 40px; }
+
+    .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .user-badge {
+      background: #1e293b; border: 1px solid #334155; color: var(--text);
+      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
+      display: flex; align-items: center; gap: 7px;
+    }
+    .user-badge .dot { width: 7px; height: 7px; background: #22c55e; border-radius: 50%; }
+
+    button.ai-chat {
+      background: #111827; border: 1px solid #334155; color: var(--text);
+      border-radius: 10px; padding: 8px 11px; cursor: pointer; font-weight: 700;
+      font-size: 12.5px; display: flex; align-items: center; gap: 8px;
+    }
+    button.ai-chat:hover { border-color: var(--accent); color: var(--accent); background: #0f172a; }
+    button.ai-chat.open { border-color: var(--accent); color: var(--accent); background: #0f172a; }
+    button.ai-chat .ic {
+      width: 20px; height: 20px; border-radius: 6px; background: #0f172a;
+      border: 1px solid #334155; display: grid; place-items: center; font-size: 15px;
+    }
+    button.ai-chat.open .ic { background: #2563eb; border-color: #2563eb; color: #fff; }
+
+    button.logout {
+      background: #1e293b; border: 1px solid #334155; color: var(--text);
+      border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 12.5px;
+    }
+    button.logout:hover { background: #334155; }
+
+    /* ========== LAYOUT ========== */
+    .wrap { max-width: 1600px; margin: 0 auto; padding: 16px 22px 40px; }
+    .main-layout { display: grid; grid-template-columns: 1fr; gap: 0; position: relative; }
+
+    /* AI chat panel (slide dari kanan) */
+    .agent-backdrop {
+      display: none; position: fixed; inset: 0;
+      background: rgba(2, 6, 23, 0.5); backdrop-filter: blur(3px);
+      z-index: 55;
+    }
+    .agent-backdrop.open { display: block; }
+    .agent-panel {
+      position: fixed; top: var(--topbar-h); right: 0;
+      width: 430px; height: calc(100vh - var(--topbar-h));
+      background: #0f172a; border-left: 1px solid var(--border);
+      box-shadow: -12px 0 35px rgba(0,0,0,.4);
+      display: flex; flex-direction: column; z-index: 60;
+      transform: translateX(100%); transition: transform .28s ease;
+    }
+    .agent-panel.open { transform: translateX(0); }
+
+    .agent-head {
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+      background: #0b1020;
+    }
+    .agent-head .meta strong { font-size: 14px; display: block; }
+    .agent-head .meta .sub { font-size: 11px; color: var(--muted); }
+    .agent-close { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 17px; padding: 4px; line-height: 1; }
+    .agent-close:hover { color: var(--text); }
+
+    .agent-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: #0b1020; }
+    .chip {
+      background: #172554; color: #bfdbfe; border: 1px solid #1e40af;
+      border-radius: 999px; padding: 4px 9px; font-size: 11px; cursor: pointer; font-weight: 600;
+    }
+    .chip:hover { background: #1e3a8a; }
+
+    .agent-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; max-width: 97%; white-space: pre-wrap; }
+    .msg.user { align-self: flex-end; background: #1d4ed8; color: #fff; border-bottom-right-radius: 3px; }
+    .msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+    .trace-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .trace-pill { background: #09152b; border: 1px solid #1e3a8a; color: #7dd3fc; font-size: 10.5px; padding: 2px 7px; border-radius: 6px; font-family: monospace; }
+    .confirm-box { margin-top: 8px; background: #0a192f; border: 1px solid #0ea5e9; border-radius: 9px; padding: 10px; }
+    .agent-input { padding: 10px 12px; border-top: 1px solid var(--border); display: flex; gap: 8px; background: #0b1020; }
+    .agent-input input { flex: 1; background: #090e1a; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; font-size: 13px; }
+    .agent-input button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+    .agent-input button:hover { opacity: .9; }
+
+    /* ========== KPI / CARDS / TABS ========== */
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
     .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; }
     .kpi-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: var(--accent); }
+
     .rack-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
     .tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px; }
     .tab {
@@ -69,8 +372,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     .tab.active { background: #1d4ed8; color: #fff; border-color: #2563eb; }
     .panel { display: none; }
     .panel.active { display: block; }
+
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; margin-bottom: 14px; }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+
     .rooms-rack { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
     .room-card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
@@ -93,6 +398,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     .checked_out, .regular { background: #1e293b; color: var(--muted); }
     .silver { background: #334155; color: #e2e8f0; }
     .gold { background: #713f12; color: #fde047; }
+
     button {
       background: #1d4ed8; color: #fff; border: 0; border-radius: 7px;
       padding: 6px 11px; cursor: pointer; font-weight: 600; font-size: 12px;
@@ -122,310 +428,306 @@ DASHBOARD_HTML = r"""<!doctype html>
       padding: 11px 15px; border-radius: 10px; font-size: 13px; display: none; box-shadow: 0 10px 25px rgba(0,0,0,.45);
     }
     .toast.err { border-color: var(--red); background: #450a0a; }
-    .main-layout { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 18px; align-items: start; }
-    @media (max-width: 1080px) { .main-layout { grid-template-columns: 1fr; } }
-    .agent-panel {
-      background: var(--card); border: 1px solid #1d4ed8; border-radius: 12px;
-      display: flex; flex-direction: column; height: calc(100vh - 110px); min-height: 520px; position: sticky; top: 14px;
-      box-shadow: 0 12px 30px rgba(0,0,0,.35);
+    @media (max-width: 1080px) {
+      .agent-panel { width: 100%; }
+      .topbar { flex-direction: column; align-items: stretch; gap: 12px; padding: 12px 22px; height: auto; }
+      .topbar-left, .topbar-center, .topbar-right { width: 100%; justify-content: center; }
     }
-    .agent-head {
-      padding: 12px 14px; border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #0c1425; border-radius: 12px 12px 0 0;
-    }
-    .agent-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: #0b1120; }
-    .chip {
-      background: #172554; color: #bfdbfe; border: 1px solid #1e40af; border-radius: 999px;
-      padding: 4px 9px; font-size: 11px; cursor: pointer; font-weight: 600;
-    }
-    .chip:hover { background: #1e3a8a; }
-    .agent-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-    .msg { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; max-width: 95%; white-space: pre-wrap; }
-    .msg.user { align-self: flex-end; background: #1d4ed8; color: #fff; border-bottom-right-radius: 3px; }
-    .msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
-    .trace-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-    .trace-pill { background: #09152b; border: 1px solid #1e3a8a; color: #7dd3fc; font-size: 10.5px; padding: 2px 7px; border-radius: 6px; font-family: monospace; }
-    .confirm-box {
-      margin-top: 8px; background: #0a192f; border: 1px solid #0ea5e9; border-radius: 9px; padding: 10px;
-    }
-    .agent-input { padding: 10px 12px; border-top: 1px solid var(--border); display: flex; gap: 8px; background: #0c1425; border-radius: 0 0 12px 12px; }
-    @media print { .topbar .btn-row, .tabs, .no-print, .agent-panel { display: none !important; } }
+    @media print { .topbar .btn-row, .tabs, .no-print, .agent-panel, .agent-backdrop { display: none !important; } }
   </style>
 </head>
 <body>
   <div class="topbar">
-    <div class="brand">
-      <div class="logo">PowerFO</div>
-      <div>
-        <div class="title">Hotel Front Office PMS — Web & MCP Unified</div>
-        <div class="sub">Sinkron real-time dengan <code>hotel-mcp</code> (Antigravity CLI / Claude) via SQLite</div>
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="logo">PowerFO</div>
+        <div>
+          <div class="title">Hotel Front Office PMS — Web &amp; MCP Unified</div>
+          <div class="sub">Sinkron real-time dengan <code>hotel-mcp</code> (Antigravity CLI / Claude) via SQLite</div>
+        </div>
       </div>
     </div>
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <div class="topbar-center">
       <div id="bdatePill" class="bdate-pill">Business Date: -</div>
       <button class="sec" onclick="loadAll()">Refresh Data</button>
     </div>
+    <div class="topbar-right">
+      <div class="user-badge"><span class="dot"></span> <span>ADMIN</span></div>
+      <button class="ai-chat" id="aiChatBtn" title="Buka Asisten AI (kolom komentar)" onclick="toggleAgentPanel()">
+        <span class="ic">💬</span> <span>AI Chat</span>
+      </button>
+      <button class="logout" onclick="logoutUser()">Keluar</button>
+    </div>
   </div>
 
-  <div class="wrap" style="max-width:1600px">
+  <div class="wrap">
     <div id="kpis" class="kpis"></div>
     <div id="rackLegend" class="rack-legend"></div>
 
     <div class="main-layout">
       <div>
         <div class="tabs">
-          <button class="tab active" data-tab="rack" onclick="switchTab('rack', this)">1. Room Rack & Density</button>
-          <button class="tab" data-tab="reservations" onclick="switchTab('reservations', this)">2. Reservations & Walk-In</button>
+          <button class="tab active" data-tab="rack" onclick="switchTab('rack', this)">1. Room Rack &amp; Density</button>
+          <button class="tab" data-tab="reservations" onclick="switchTab('reservations', this)">2. Reservations &amp; Walk-In</button>
           <button class="tab" data-tab="folio" onclick="switchTab('folio', this)">3. FO Cashier / Guest Folio</button>
-          <button class="tab" data-tab="runner" onclick="switchTab('runner', this)">4. Housekeeping & Runner</button>
+          <button class="tab" data-tab="runner" onclick="switchTab('runner', this)">4. Housekeeping &amp; Runner</button>
           <button class="tab" data-tab="crm" onclick="switchTab('crm', this)">5. Guest CRM</button>
           <button class="tab" data-tab="nightaudit" onclick="switchTab('nightaudit', this)">6. Night Audit (End of Day)</button>
         </div>
 
-    <!-- TAB 1: ROOM RACK & VISUAL DENSITY CHART -->
-    <div id="tab-rack" class="panel active">
-      <div id="roomsRack" class="rooms-rack"></div>
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <strong>Visual Room Density Chart (7 Hari ke Depan)</strong>
-          <span class="sub">Klik kamar kosong di atas untuk Walk-In cepat</span>
-        </div>
-        <div style="overflow-x:auto">
-          <table class="tape-table" id="densityChart"></table>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 2: RESERVATIONS & WALK-IN -->
-    <div id="tab-reservations" class="panel">
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <strong>Form Reservasi Baru / Walk-In Registration</strong>
-          <span class="sub">Otomatis hitung surcharge weekend (+20% Jum/Sab) & cegah double-booking</span>
-        </div>
-        <div class="form-grid">
-          <div><label>Nama Tamu</label><input id="bkName" placeholder="Budi Santoso" /></div>
-          <div><label>No. HP / WA</label><input id="bkPhone" placeholder="08123456789" /></div>
-          <div><label>Kamar</label><select id="bkRoom"></select></div>
-          <div><label>Check-In</label><input id="bkIn" type="date" /></div>
-          <div><label>Check-Out</label><input id="bkOut" type="date" /></div>
-          <div><label>Tamu</label><input id="bkGuests" type="number" min="1" value="1" /></div>
-          <div>
-            <label>Sumber</label>
-            <select id="bkSource">
-              <option value="walk_in">Walk-In</option>
-              <option value="direct" selected>Direct / Phone</option>
-              <option value="ota">OTA (Booking/Traveloka)</option>
-              <option value="corporate">Corporate</option>
-            </select>
-          </div>
-          <div>
-            <label>Jaminan</label>
-            <select id="bkGuarantee">
-              <option value="guaranteed" selected>Guaranteed</option>
-              <option value="tentative">Tentative</option>
-            </select>
-          </div>
-        </div>
-        <div style="margin-top:10px" class="form-grid">
-          <div><label>Catatan / Request</label><input id="bkNotes" placeholder="Late check-in, non-smoking..." /></div>
-        </div>
-        <div class="btn-row" style="align-items:center;margin-top:12px">
-          <button class="sec" onclick="previewBooking()">Hitung Estimasi Harga</button>
-          <button class="ok" onclick="submitBooking()">Simpan Reservasi</button>
-          <span id="bkPreviewMsg" class="sub"></span>
-        </div>
-      </div>
-
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-          <strong>Daftar Reservasi & Registrasi</strong>
-          <div style="display:flex;gap:8px;align-items:center">
-            <select id="bkFilterStatus" style="width:auto" onchange="renderBookings()">
-              <option value="all">Semua Status</option>
-              <option value="confirmed">Confirmed</option>
-              <option value="checked_in">Checked-In</option>
-              <option value="checked_out">Checked-Out</option>
-              <option value="no_show">No-Show</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-            <input id="bkSearch" style="width:200px" placeholder="Cari kode / tamu..." oninput="renderBookings()" />
-          </div>
-        </div>
-        <div style="overflow-x:auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Kode</th><th>Kamar</th><th>Tamu</th><th>Source</th><th>Check-In</th><th>Check-Out</th><th>Total</th><th>Status</th><th>Aksi Front Office</th>
-              </tr>
-            </thead>
-            <tbody id="bookingsBody"></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 3: FO CASHIER / GUEST FOLIO -->
-    <div id="tab-folio" class="panel">
-      <div class="card">
-        <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
-          <div style="min-width:280px;flex:1">
-            <label>Pilih Booking untuk Buka Guest Folio</label>
-            <select id="folioSelect" onchange="loadFolio()"></select>
-          </div>
-          <button class="sec no-print" onclick="window.print()">Cetak Folio</button>
-        </div>
-      </div>
-
-      <div id="folioContent" class="grid-2"></div>
-    </div>
-
-    <!-- TAB 4: HOUSEKEEPING & RUNNER -->
-    <div id="tab-runner" class="panel">
-      <div class="grid-2">
-        <div class="card">
-          <strong>Buat Guest Request / Work Order (Power Pro Runner)</strong>
-          <div class="form-grid" style="margin-top:10px">
-            <div><label>Kamar</label><select id="rqRoom"></select></div>
-            <div>
-              <label>Kategori</label>
-              <select id="rqType">
-                <option value="guest_request">Guest Request</option>
-                <option value="housekeeping">Housekeeping</option>
-                <option value="maintenance">Maintenance</option>
-                <option value="lost_found">Lost & Found</option>
-              </select>
+        <!-- TAB 1: ROOM RACK & VISUAL DENSITY CHART -->
+        <div id="tab-rack" class="panel active">
+          <div id="roomsRack" class="rooms-rack"></div>
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <strong>Visual Room Density Chart (7 Hari ke Depan)</strong>
+              <span class="sub">Klik kamar kosong di atas untuk Walk-In cepat</span>
             </div>
-            <div>
-              <label>Prioritas</label>
-              <select id="rqPrio">
-                <option value="low">Low</option>
-                <option value="medium" selected>Medium</option>
-                <option value="high">High</option>
-              </select>
+            <div style="overflow-x:auto">
+              <table class="tape-table" id="densityChart"></table>
             </div>
           </div>
-          <div style="margin-top:10px">
-            <label>Deskripsi Permintaan</label>
-            <input id="rqDesc" placeholder="Contoh: Tambah 2 handuk, AC kurang dingin..." />
-          </div>
-          <div class="btn-row"><button class="ok" onclick="createRequest()">Kirim Request</button></div>
         </div>
 
-        <div class="card">
-          <strong>Antrian Request & Maintenance</strong>
-          <div style="overflow-x:auto;margin-top:10px">
-            <table>
-              <thead><tr><th>#</th><th>Kamar</th><th>Tipe</th><th>Deskripsi</th><th>Prioritas</th><th>Status</th><th>Aksi</th></tr></thead>
-              <tbody id="requestsBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 5: GUEST CRM -->
-    <div id="tab-crm" class="panel">
-      <div class="grid-2">
-        <div class="card">
-          <strong>Simpan / Update Profil Tamu (CRM)</strong>
-          <div class="form-grid" style="margin-top:10px">
-            <div><label>Nama Tamu</label><input id="crmName" placeholder="Tari Putri" /></div>
-            <div><label>No. HP (ID Unik)</label><input id="crmPhone" placeholder="08123456789" /></div>
-            <div>
-              <label>VIP Tier</label>
-              <select id="crmTier">
-                <option value="regular">Regular</option>
-                <option value="silver">Silver</option>
-                <option value="gold">Gold VIP</option>
-              </select>
+        <!-- TAB 2: RESERVATIONS & WALK-IN -->
+        <div id="tab-reservations" class="panel">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <strong>Form Reservasi Baru / Walk-In Registration</strong>
+              <span class="sub">Otomatis hitung surcharge weekend (+20% Jum/Sab) &amp; cegah double-booking</span>
+            </div>
+            <div class="form-grid">
+              <div><label>Nama Tamu</label><input id="bkName" placeholder="Budi Santoso" /></div>
+              <div><label>No. HP / WA</label><input id="bkPhone" placeholder="08123456789" /></div>
+              <div><label>Kamar</label><select id="bkRoom"></select></div>
+              <div><label>Check-In</label><input id="bkIn" type="date" /></div>
+              <div><label>Check-Out</label><input id="bkOut" type="date" /></div>
+              <div><label>Tamu</label><input id="bkGuests" type="number" min="1" value="1" /></div>
+              <div>
+                <label>Sumber</label>
+                <select id="bkSource">
+                  <option value="walk_in">Walk-In</option>
+                  <option value="direct" selected>Direct / Phone</option>
+                  <option value="ota">OTA (Booking/Traveloka)</option>
+                  <option value="corporate">Corporate</option>
+                </select>
+              </div>
+              <div>
+                <label>Jaminan</label>
+                <select id="bkGuarantee">
+                  <option value="guaranteed" selected>Guaranteed</option>
+                  <option value="tentative">Tentative</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-top:10px" class="form-grid">
+              <div><label>Catatan / Request</label><input id="bkNotes" placeholder="Late check-in, non-smoking..." /></div>
+            </div>
+            <div class="btn-row" style="align-items:center;margin-top:12px">
+              <button class="sec" onclick="previewBooking()">Hitung Estimasi Harga</button>
+              <button class="ok" onclick="submitBooking()">Simpan Reservasi</button>
+              <span id="bkPreviewMsg" class="sub"></span>
             </div>
           </div>
-          <div style="margin-top:10px">
-            <label>Preferensi Kamar / Catatan</label>
-            <input id="crmPref" placeholder="High floor, non-smoking, extra pillow" />
+
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+              <strong>Daftar Reservasi &amp; Registrasi</strong>
+              <div style="display:flex;gap:8px;align-items:center">
+                <select id="bkFilterStatus" style="width:auto" onchange="renderBookings()">
+                  <option value="all">Semua Status</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="checked_in">Checked-In</option>
+                  <option value="checked_out">Checked-Out</option>
+                  <option value="no_show">No-Show</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+                <input id="bkSearch" style="width:200px" placeholder="Cari kode / tamu..." oninput="renderBookings()" />
+              </div>
+            </div>
+            <div style="overflow-x:auto">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Kode</th><th>Kamar</th><th>Tamu</th><th>Source</th><th>Check-In</th><th>Check-Out</th><th>Total</th><th>Status</th><th>Aksi Front Office</th>
+                  </tr>
+                </thead>
+                <tbody id="bookingsBody"></tbody>
+              </table>
+            </div>
           </div>
-          <div class="btn-row"><button class="ok" onclick="saveGuestProfile()">Simpan Profil</button></div>
         </div>
 
-        <div class="card">
-          <strong>Cari Riwayat Tamu</strong>
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <input id="crmQuery" placeholder="Ketik nama atau no. HP..." />
-            <button onclick="searchGuest()">Cari</button>
+        <!-- TAB 3: FO CASHIER / GUEST FOLIO -->
+        <div id="tab-folio" class="panel">
+          <div class="card">
+            <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
+              <div style="min-width:280px;flex:1">
+                <label>Pilih Booking untuk Buka Guest Folio</label>
+                <select id="folioSelect" onchange="loadFolio()"></select>
+              </div>
+              <button class="sec no-print" onclick="window.print()">Cetak Folio</button>
+            </div>
           </div>
-          <div id="crmResult" style="margin-top:12px" class="sub">Masukkan nama atau no. HP untuk melihat profil & riwayat menginap.</div>
+          <div id="folioContent" class="grid-2"></div>
+        </div>
+
+        <!-- TAB 4: HOUSEKEEPING & RUNNER -->
+        <div id="tab-runner" class="panel">
+          <div class="grid-2">
+            <div class="card">
+              <strong>Buat Guest Request / Work Order (Power Pro Runner)</strong>
+              <div class="form-grid" style="margin-top:10px">
+                <div><label>Kamar</label><select id="rqRoom"></select></div>
+                <div>
+                  <label>Kategori</label>
+                  <select id="rqType">
+                    <option value="guest_request">Guest Request</option>
+                    <option value="housekeeping">Housekeeping</option>
+                    <option value="maintenance">Maintenance</option>
+                    <option value="lost_found">Lost &amp; Found</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Prioritas</label>
+                  <select id="rqPrio">
+                    <option value="low">Low</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+              </div>
+              <div style="margin-top:10px">
+                <label>Deskripsi Permintaan</label>
+                <input id="rqDesc" placeholder="Contoh: Tambah 2 handuk, AC kurang dingin..." />
+              </div>
+              <div class="btn-row"><button class="ok" onclick="createRequest()">Kirim Request</button></div>
+            </div>
+
+            <div class="card">
+              <strong>Antrian Request &amp; Maintenance</strong>
+              <div style="overflow-x:auto;margin-top:10px">
+                <table>
+                  <thead><tr><th>#</th><th>Kamar</th><th>Tipe</th><th>Deskripsi</th><th>Prioritas</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <tbody id="requestsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: GUEST CRM -->
+        <div id="tab-crm" class="panel">
+          <div class="grid-2">
+            <div class="card">
+              <strong>Simpan / Update Profil Tamu (CRM)</strong>
+              <div class="form-grid" style="margin-top:10px">
+                <div><label>Nama Tamu</label><input id="crmName" placeholder="Tari Putri" /></div>
+                <div><label>No. HP (ID Unik)</label><input id="crmPhone" placeholder="08123456789" /></div>
+                <div>
+                  <label>VIP Tier</label>
+                  <select id="crmTier">
+                    <option value="regular">Regular</option>
+                    <option value="silver">Silver</option>
+                    <option value="gold">Gold VIP</option>
+                  </select>
+                </div>
+              </div>
+              <div style="margin-top:10px">
+                <label>Preferensi Kamar / Catatan</label>
+                <input id="crmPref" placeholder="High floor, non-smoking, extra pillow" />
+              </div>
+              <div class="btn-row"><button class="ok" onclick="saveGuestProfile()">Simpan Profil</button></div>
+            </div>
+
+            <div class="card">
+              <strong>Cari Riwayat Tamu</strong>
+              <div style="display:flex;gap:8px;margin-top:10px">
+                <input id="crmQuery" placeholder="Ketik nama atau no. HP..." />
+                <button onclick="searchGuest()">Cari</button>
+              </div>
+              <div id="crmResult" style="margin-top:12px" class="sub">Masukkan nama atau no. HP untuk melihat profil &amp; riwayat menginap.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 6: NIGHT AUDIT (END OF DAY) -->
+        <div id="tab-nightaudit" class="panel">
+          <div class="grid-2">
+            <div class="card">
+              <strong>Night Audit Execution (End of Day)</strong>
+              <p class="sub" style="line-height:1.5">
+                Menutup transaksi harian pada <strong>Business Date</strong> aktif, menghitung Occupancy %, ADR, RevPAR,
+                serta memajukan tanggal operasional hotel ke hari berikutnya (+1 hari).
+              </p>
+              <div style="margin:10px 0">
+                <label style="display:flex;align-items:center;gap:8px;color:var(--text);cursor:pointer">
+                  <input id="naNoShow" type="checkbox" style="width:auto" />
+                  Otomatis tandai tamu <code>confirmed</code> yang belum check-in hari ini sebagai <strong>No-Show</strong>
+                </label>
+              </div>
+              <div><label>Catatan Night Auditor</label><input id="naNotes" placeholder="Shift 3 reconciliation OK" /></div>
+              <div class="btn-row" style="margin-top:12px">
+                <button class="warn" onclick="executeNightAudit()">Jalankan Night Audit (Close Business Day)</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <strong>Riwayat Night Audit</strong>
+              <div style="overflow-x:auto;margin-top:10px">
+                <table>
+                  <thead><tr><th>Tanggal</th><th>Occ%</th><th>Room Rev</th><th>Charges</th><th>Payments</th><th>ADR</th><th>RevPAR</th></tr></thead>
+                  <tbody id="auditsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
-
-    <!-- TAB 6: NIGHT AUDIT (END OF DAY) -->
-    <div id="tab-nightaudit" class="panel">
-      <div class="grid-2">
-        <div class="card">
-          <strong>Night Audit Execution (End of Day)</strong>
-          <p class="sub" style="line-height:1.5">
-            Menutup transaksi harian pada <strong>Business Date</strong> aktif, menghitung Occupancy %, ADR, RevPAR,
-            serta memajukan tanggal operasional hotel ke hari berikutnya (+1 hari).
-          </p>
-          <div style="margin:10px 0">
-            <label style="display:flex;align-items:center;gap:8px;color:var(--text);cursor:pointer">
-              <input id="naNoShow" type="checkbox" style="width:auto" />
-              Otomatis tandai tamu <code>confirmed</code> yang belum check-in hari ini sebagai <strong>No-Show</strong>
-            </label>
-          </div>
-          <div><label>Catatan Night Auditor</label><input id="naNotes" placeholder="Shift 3 reconciliation OK" /></div>
-          <div class="btn-row" style="margin-top:12px">
-            <button class="warn" onclick="executeNightAudit()">Jalankan Night Audit (Close Business Day)</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <strong>Riwayat Night Audit</strong>
-          <div style="overflow-x:auto;margin-top:10px">
-            <table>
-              <thead><tr><th>Tanggal</th><th>Occ%</th><th>Room Rev</th><th>Charges</th><th>Payments</th><th>ADR</th><th>RevPAR</th></tr></thead>
-              <tbody id="auditsBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-      </div><!-- end left PowerFO PMS column -->
-
-      <!-- RIGHT COLUMN: AGENTIC AI CHAT (MCP CLIENT) -->
-      <aside class="agent-panel no-print">
-        <div class="agent-head">
-          <div>
-            <strong style="font-size:14px">PowerFO AI Agent</strong>
-            <div class="sub">Terhubung via MCP (`stdio` → `hotel-mcp`)</div>
-          </div>
-          <span class="badge OC">MCP Agent</span>
-        </div>
-        <div class="agent-chips">
-          <button class="chip" onclick="usePrompt('buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam di kamar deluxe harga kamar 350k sudah include breakfast')">+ Rifaldi 350k + Breakfast</button>
-          <button class="chip" onclick="usePrompt('Apa itu Room Blocking?')">Glosarium</button>
-          <button class="chip" onclick="usePrompt('Analisis tren occupancy untuk periode yang dipilih.')">Analisis Occ%</button>
-          <button class="chip" onclick="usePrompt('Tolong analisis masalah ini: ota reservation tidak masuk pms.')">Troubleshoot OTA</button>
-          <button class="chip" onclick="usePrompt('Tolong buat tiket bantuan it.')">Buat Tiket IT</button>
-          <button class="chip" onclick="usePrompt('jalankan night audit')">Night Audit</button>
-        </div>
-        <div id="agentMsgs" class="agent-msgs">
-          <div class="msg bot">Halo! Ketik perintah resepsionis apa saja — saya akan memanggil <strong>hotel-mcp</strong>, menyiapkan preview, dan menunggu konfirmasi kamu sebelum menyimpan ke database.</div>
-        </div>
-        <div class="agent-input">
-          <input id="agentInput" placeholder="Contoh: buatkan reservation atas nama Rifaldi..." onkeydown="if(event.key==='Enter'){sendAgent()}" />
-          <button onclick="sendAgent()">Kirim</button>
-        </div>
-      </aside>
     </div>
   </div>
+
+  <!-- AI CHAT BACKDROP + PANEL -->
+  <div class="agent-backdrop" id="agentBackdrop" onclick="toggleAgentPanel()"></div>
+  <aside class="agent-panel" id="agentPanel">
+    <div class="agent-head">
+      <div class="meta">
+        <strong>PowerFO AI Agent</strong>
+        <div class="sub">Terhubung via MCP (stdio &#8594; hotel-mcp)</div>
+      </div>
+      <button class="agent-close" onclick="toggleAgentPanel(); return false;">&#215;</button>
+    </div>
+    <div class="agent-chips">
+      <button class="chip" onclick="usePrompt('buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam di kamar deluxe harga kamar 350k sudah include breakfast')">+ Rifaldi 350k + Breakfast</button>
+      <button class="chip" onclick="usePrompt('Apa itu Room Blocking?')">Glosarium</button>
+      <button class="chip" onclick="usePrompt('Analisis tren occupancy untuk periode yang dipilih.')">Analisis Occ%</button>
+      <button class="chip" onclick="usePrompt('Tolong analisis masalah ini: ota reservation tidak masuk pms.')">Troubleshoot OTA</button>
+      <button class="chip" onclick="usePrompt('Tolong buat tiket bantuan it.')">Buat Tiket IT</button>
+      <button class="chip" onclick="usePrompt('jalankan night audit')">Night Audit</button>
+    </div>
+    <div id="agentMsgs" class="agent-msgs">
+      <div class="msg bot">Halo! Ketik perintah resepsionis apa saja — saya akan memanggil <strong>hotel-mcp</strong>, menyiapkan preview, dan menunggu konfirmasi Anda sebelum menyimpan ke database.</div>
+    </div>
+    <div class="agent-input">
+      <input id="agentInput" placeholder="Contoh: buatkan reservation atas nama Rifaldi..." onkeydown="if(event.key==='Enter'){sendAgent()}" />
+      <button onclick="sendAgent()">Kirim</button>
+    </div>
+  </aside>
 
   <div id="toast" class="toast"></div>
 
   <script>
     let STATE = null;
+    let PENDING_ACTION = null;
+    let AGENT_CONTEXT = {};
     const rp = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
+
+    // ---------- auth helpers ----------
+    async function logoutUser() {
+      try { await fetch("/api/logout", { method: "POST" }); } catch (e) {}
+      document.cookie = "session_id=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT;";
+      location.href = "/login";
+    }
 
     function toast(msg, isErr = false) {
       const el = document.getElementById("toast");
@@ -436,18 +738,12 @@ DASHBOARD_HTML = r"""<!doctype html>
       window._tTimer = setTimeout(() => { el.style.display = "none"; }, 4200);
     }
 
-    function switchTab(name, btn) {
-      document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
-      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById("tab-" + name).classList.add("active");
-    }
-
     async function api(url, payload) {
       const opts = payload
         ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload) }
         : { method: "GET" };
       const res = await fetch(url, opts);
+      if (res.status === 401) { toast("Sesi habis, silakan login lagi.", true); location.href = "/login"; throw new Error("not_authenticated"); }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Permintaan gagal");
       return data;
@@ -459,12 +755,35 @@ DASHBOARD_HTML = r"""<!doctype html>
       return d.toISOString().slice(0, 10);
     }
 
+    // ---------- AI chat panel toggle ----------
+    const aiChatBtn = document.getElementById("aiChatBtn");
+    const agentPanel = document.getElementById("agentPanel");
+    const agentBackdrop = document.getElementById("agentBackdrop");
+
+    function toggleAgentPanel() {
+      const open = !agentPanel.classList.contains("open");
+      agentPanel.classList.toggle("open");
+      agentBackdrop.classList.toggle("open");
+      aiChatBtn.classList.toggle("open", open);
+      if (!open) {
+        // klik di luar panel (backdrop) menutup
+      }
+    }
+
+    // ---------- dashboard ----------
+    function switchTab(name, btn) {
+      document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("tab-" + name).classList.add("active");
+    }
+
     async function loadAll() {
       try {
         STATE = await api("/api/powerfo");
         renderAll();
       } catch (e) {
-        toast(e.message, true);
+        if (e.message !== "not_authenticated") toast(e.message, true);
       }
     }
 
@@ -472,13 +791,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       const { business_date, rack, bookings, requests, audits, summary_metrics } = STATE;
       document.getElementById("bdatePill").textContent = "Business Date: " + business_date;
 
-      // Default form dates if empty
       const inEl = document.getElementById("bkIn");
       const outEl = document.getElementById("bkOut");
       if (!inEl.value) inEl.value = business_date;
       if (!outEl.value) outEl.value = addDays(business_date, 2);
 
-      // KPIs
       document.getElementById("kpis").innerHTML = `
         <div class="kpi"><div class="sub">Occupancy Hari Ini</div><div class="kpi-val">${summary_metrics.occupied_rooms}/${summary_metrics.total_rooms} (${summary_metrics.occupancy_pct}%)</div></div>
         <div class="kpi"><div class="sub">Est. ADR (Avg Daily Rate)</div><div class="kpi-val">${rp(summary_metrics.adr)}</div></div>
@@ -487,7 +804,6 @@ DASHBOARD_HTML = r"""<!doctype html>
         <div class="kpi"><div class="sub">Open Runner Requests</div><div class="kpi-val" style="color:var(--amber)">${requests.filter(r => r.status !== "done").length}</div></div>
       `;
 
-      // Rack Legend
       const c = rack.counts;
       document.getElementById("rackLegend").innerHTML = `
         <span class="sub" style="font-weight:700">Room Rack Status:</span>
@@ -498,7 +814,6 @@ DASHBOARD_HTML = r"""<!doctype html>
         <span class="badge OO">OO Maintenance: ${c.OO}</span>
       `;
 
-      // Room Rack Cards
       document.getElementById("roomsRack").innerHTML = rack.rooms.map(r => `
         <div class="room-card ${r.rack_code}">
           <div style="display:flex;justify-content:space-between;align-items:center">
@@ -520,7 +835,6 @@ DASHBOARD_HTML = r"""<!doctype html>
         </div>
       `).join("");
 
-      // Density Chart
       const thDates = rack.dates.map(d => `<th>${d.slice(5)}</th>`).join("");
       const rowsHtml = rack.density_chart.map(row => {
         const tds = row.cells.map(cell => {
@@ -532,12 +846,10 @@ DASHBOARD_HTML = r"""<!doctype html>
       }).join("");
       document.getElementById("densityChart").innerHTML = `<thead><tr><th style="text-align:left">Kamar</th>${thDates}</tr></thead><tbody>${rowsHtml}</tbody>`;
 
-      // Room selects
       const roomOpts = rack.rooms.map(r => `<option value="${r.room_number}">Kamar ${r.room_number} (${r.room_type} - ${rp(r.rate_per_night)})</option>`).join("");
       document.getElementById("bkRoom").innerHTML = roomOpts;
       document.getElementById("rqRoom").innerHTML = roomOpts;
 
-      // Folio select
       const prevFolio = document.getElementById("folioSelect").value;
       document.getElementById("folioSelect").innerHTML = bookings.length
         ? bookings.map(b => `<option value="${b.booking_code}">${b.booking_code} — ${b.guest_name} (Kamar ${b.room_number}, ${b.status})</option>`).join("")
@@ -868,11 +1180,9 @@ DASHBOARD_HTML = r"""<!doctype html>
       } catch (e) { toast(e.message, true); }
     }
 
-    let PENDING_ACTION = null;
-    let AGENT_CONTEXT = {};
-
+    // ---------- AI chat ----------
     function esc(s) {
-      return String(s || "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+      return String(s || "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
     }
 
     function fmtBot(txt) {
@@ -895,14 +1205,14 @@ DASHBOARD_HTML = r"""<!doctype html>
           : pending.kind === "execute_erp_action"
             ? `${esc(s.action_type)} • Ref: ${esc(s.entity_reference)} • ${esc(s.impact)}`
             : pending.kind === "run_night_audit"
-              ? `Business Date: ${esc(s.audit_date)} (tutup hari & rollover +1 hari)`
+              ? `Business Date: ${esc(s.audit_date)} (tutup hari &amp; rollover +1 hari)`
               : JSON.stringify(s);
         html += `
           <div class="confirm-box">
             <div style="font-weight:700;color:var(--accent);margin-bottom:4px">${esc(pending.title || "Konfirmasi Aksi")}</div>
             <div class="sub" style="color:var(--text);margin-bottom:8px">${detail}</div>
             <div class="btn-row" style="margin-top:0">
-              <button class="ok sm" onclick="confirmPending(true)">Konfirmasi & Simpan</button>
+              <button class="ok sm" onclick="confirmPending(true)">Konfirmasi &amp; Simpan</button>
               <button class="danger sm" onclick="confirmPending(false)">Batalkan</button>
             </div>
           </div>`;
@@ -962,23 +1272,56 @@ DASHBOARD_HTML = r"""<!doctype html>
     loadAll();
   </script>
 </body>
-</html>
-"""
+</html>"""
 
-
+# ---------------------------------------------------------------------------
+# Aplikasi Starlette
+# ---------------------------------------------------------------------------
 def create_web_app(db_path: str | Path | None = None) -> Starlette:
     storage = HotelStorage(db_path=db_path)
 
     async def homepage(_request: Request) -> HTMLResponse:
         return HTMLResponse(DASHBOARD_HTML)
 
-    async def api_dashboard(_request: Request) -> JSONResponse:
+    async def login_page(_request: Request) -> HTMLResponse:
+        return HTMLResponse(LOGIN_HTML)
+
+    async def api_login(request: Request) -> JSONResponse:
+        body = await request.json()
+        userid = str(body.get("userid", "")).strip()
+        password = str(body.get("password", ""))
+        if userid == ADMIN_USERID and password == ADMIN_PASSWORD:
+            sid = secrets.token_urlsafe(32)
+            SESSIONS[sid] = {"user": userid, "ts": time.time()}
+            resp = JSONResponse({"ok": True, "user": userid})
+            resp.set_cookie(
+                "session_id", sid, httponly=True, path="/",
+                max_age=SESSION_TTL_SEC, samesite=None,
+            )
+            return resp
+        return JSONResponse({"error": "user_id atau password salah"}, status_code=401)
+
+    async def api_logout(_request: Request) -> JSONResponse:
+        sid = _request.cookies.get("session_id")
+        if sid:
+            SESSIONS.pop(sid, None)
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie("session_id", path="/")
+        return resp
+
+    async def api_dashboard(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         rooms = [r.model_dump() for r in storage.list_rooms()]
         bookings = [b.model_dump() for b in storage.list_bookings()]
         report = storage.occupancy_report().model_dump()
         return JSONResponse({"rooms": rooms, "bookings": bookings, "report": report})
 
-    async def api_powerfo(_request: Request) -> JSONResponse:
+    async def api_powerfo(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         bdate_str = storage.get_business_date()
         bdate = parse_iso_date(bdate_str)
         rack = storage.get_room_rack(target_date=bdate_str, days=7)
@@ -1021,6 +1364,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
         )
 
     async def api_bookings(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         try:
             res = storage.create_booking(
@@ -1040,6 +1386,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_invoice(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         code = request.path_params["booking_code"]
         try:
             return JSONResponse(storage.generate_invoice(code).model_dump())
@@ -1047,6 +1396,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=404)
 
     async def api_charges(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         try:
             item = storage.add_charge(
@@ -1061,6 +1413,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_payments(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         try:
             rec = storage.record_payment(
@@ -1074,6 +1429,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_requests(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         try:
             req = storage.create_guest_request(
@@ -1088,6 +1446,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_request_status(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         try:
             req = storage.update_guest_request(
@@ -1099,6 +1460,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_guests(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         try:
             if request.method == "GET":
                 q = request.query_params.get("q", "")
@@ -1115,6 +1479,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_night_audit(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         try:
             rec = storage.run_night_audit(
@@ -1128,6 +1495,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_agent(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         try:
             result = await run_agent_turn(
@@ -1142,6 +1512,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
     async def api_action(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
         body = await request.json()
         action = body.get("action")
         try:
@@ -1163,9 +1536,7 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             if action == "extend":
                 booking = storage.extend_stay(body["booking_code"], body["new_check_out"])
                 return JSONResponse(
-                    {
-                        "message": f"Booking {booking.booking_code} diperpanjang s/d {booking.check_out}."
-                    }
+                    {"message": f"Booking {booking.booking_code} diperpanjang s/d {booking.check_out}."}
                 )
             if action == "no_show":
                 booking = storage.mark_no_show(body["booking_code"])
@@ -1184,6 +1555,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
     return Starlette(
         routes=[
             Route("/", homepage, methods=["GET"]),
+            Route("/login", login_page, methods=["GET"]),
+            Route("/api/login", api_login, methods=["POST"]),
+            Route("/api/logout", api_logout, methods=["POST"]),
             Route("/api/dashboard", api_dashboard, methods=["GET"]),
             Route("/api/powerfo", api_powerfo, methods=["GET"]),
             Route("/api/bookings", api_bookings, methods=["POST"]),
@@ -1196,7 +1570,8 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             Route("/api/night-audit", api_night_audit, methods=["POST"]),
             Route("/api/agent", api_agent, methods=["POST"]),
             Route("/api/action", api_action, methods=["POST"]),
-        ]
+        ],
+        middleware=[Middleware(AuthMiddleware)],
     )
 
 
