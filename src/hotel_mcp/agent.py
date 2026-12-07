@@ -1020,6 +1020,11 @@ async def run_agent_turn(
     server_params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "hotel_mcp.server", "--db-path", str(db_path)],
+        env={
+            **os.environ,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+        },
+        cwd=str(Path(__file__).resolve().parents[1]),
     )
 
     async with stdio_client(server_params) as (read_stream, write_stream):

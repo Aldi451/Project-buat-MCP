@@ -158,6 +158,10 @@ def test_guest_crm_and_web_dashboard(tmp_path: Path) -> None:
     assert history.total_bookings == 1
 
     client = TestClient(create_web_app(db_path=db_file))
+
+    # Login sebagai ADMIN / pps88 (dashboard & API kini dilindungi sesi)
+    client.post("/api/login", json={"userid": "ADMIN", "password": "pps88"})
+
     assert client.get("/").status_code == 200
     dash = client.get("/api/dashboard").json()
     assert len(dash["rooms"]) == 6
@@ -380,6 +384,9 @@ def test_powerfo_web_api(tmp_path: Path) -> None:
     app = create_web_app(db_path=tmp_path / "web_powerfo.db")
     client = TestClient(app)
 
+    # Login sebagai ADMIN / pps88 (end-point API kini dilindungi sesi)
+    client.post("/api/login", json={"userid": "ADMIN", "password": "pps88"})
+
     res = client.get("/api/powerfo")
     assert res.status_code == 200
     payload = res.json()
@@ -421,6 +428,9 @@ def test_agent_chat_reservation_with_confirmation(tmp_path: Path) -> None:
     db_file = tmp_path / "agent_powerfo.db"
     app = create_web_app(db_path=db_file)
     client = TestClient(app)
+
+    # Login sebagai ADMIN / pps88 (end-point agen dilindungi sesi)
+    client.post("/api/login", json={"userid": "ADMIN", "password": "pps88"})
 
     # Step 1: Natural language request -> MCP agent returns 2-step preview + confirmation card
     step1 = client.post(
