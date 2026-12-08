@@ -1,4 +1,5 @@
 @echo off
+
 echo.
 echo ================================================================
 echo  PowerFO Hotel System - Web Dashboard (Lokal Windows)
@@ -32,17 +33,21 @@ rem Tentukan folder project
 set PROJECT_DIR=%~dp0
 cd /d "%PROJECT_DIR%"
 
-rem Buat venv jika belum ada
+rem Cek apakah venv sudah ada
 if exist ".venv\python.exe" goto venv_exists
+goto create_venv
+
+:create_venv
 echo.
 echo [INFO] Membuat virtual environment (.venv) ...
 %PY% -m venv .venv
-if errorlevel 1 (
-    echo [ERROR] Gagal membuat .venv
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto venv_error
 goto venv_ready
+
+:venv_error
+echo [ERROR] Gagal membuat .venv
+pause
+exit /b 1
 
 :venv_exists
 echo [INFO] Virtual environment (.venv) sudah ada.
@@ -51,19 +56,19 @@ echo [INFO] Virtual environment (.venv) sudah ada.
 
 rem Aktifkan venv
 call .venv\Scriptsctivate.bat
-if errorlevel 1 (
-    echo [ERROR] Gagal mengaktifkan .venv\Scriptsctivate.bat
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto activate_error
+goto install_deps
 
+:activate_error
+echo [ERROR] Gagal mengaktifkan .venv\Scriptsctivate.bat
+pause
+exit /b 1
+
+:install_deps
 echo.
 echo [INFO] Install / update dependencies ...
 pip install --upgrade pip >nul 2>&1
 pip install starlette uvicorn "mcp>=2.0.0" pydantic pytest >nul 2>&1
-if errorlevel 1 (
-    echo [WARNING] Beberapa dependency mungkin gagal terinstall, coba lanjutkan anyway.
-)
 
 rem Install package secara editable
 pip install --no-deps -e . >nul 2>&1
@@ -71,6 +76,9 @@ pip install --no-deps -e . >nul 2>&1
 rem Set PYTHONPATH ke src
 set PYTHONPATH=%PROJECT_DIR%src;%PYTHONPATH%
 
+goto run_server
+
+:run_server
 echo.
 echo [INFO] Menjalankan server di http://localhost:8850
 echo [INFO] Tekan Ctrl+C untuk berhenti.
