@@ -245,6 +245,357 @@ LOGIN_HTML = r"""<!doctype html>
 # ---------------------------------------------------------------------------
 # HTML — Halaman Front Desk (diproyeksi setelah login)
 # ---------------------------------------------------------------------------
+# --- shared UI helpers (disalin ke setiap halaman agar self-contained) -------
+_SHARED_CSS = r"""
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    html, body { margin: 0; background: #f1f5f9; color: #111827; overflow-x: hidden; height: 100%; }
+
+    /* ---------- Sidebar ---------- */
+    .sidebar {
+      position: fixed; top: 0; left: 0; bottom: 0; width: 210px;
+      background: #ffffff; border-right: 1px solid #e2e8f0; z-index: 50;
+      display: flex; flex-direction: column;
+    }
+    .sidebar-head {
+      padding: 14px 14px 10px; border-bottom: 1px solid #e2e8f0;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .sidebar-head .brand-logo {
+      background: linear-gradient(135deg, #2563eb, #06b6d4); color: #fff;
+      font-weight: 900; padding: 6px 10px; border-radius: 7px; font-size: 13px; letter-spacing: .3px;
+    }
+    .sidebar-head .brand-sub { font-size: 10.5px; color: #6b7280; margin-top: 2px; line-height: 1.3; }
+    .sidebar-menu { flex: 1; overflow-y: auto; padding: 8px 4px; }
+    .menu-group-title {
+      font-size: 10px; font-weight: 800; color: #9ca3af;
+      text-transform: uppercase; letter-spacing: .5px; padding: 8px 14px 4px;
+    }
+    .menu-item {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 14px; border-radius: 7px; cursor: pointer;
+      font-size: 12.5px; color: #374151; text-decoration: none;
+      margin: 0 4px 2px;
+    }
+    .menu-item:hover { background: #f1f5f9; color: #111827; }
+    .menu-item.active { background: #dbeafe; color: #1e40af; font-weight: 700; }
+    .menu-item .ic { width: 20px; text-align: center; font-size: 13px; }
+    .sidebar-foot { padding: 10px 14px; border-top: 1px solid #e2e8f0; font-size: 10.5px; color: #9ca3af; }
+
+    /* ---------- Topbar ---------- */
+    .topbar {
+      position: sticky; top: 0; z-index: 60;
+      background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      height: 54px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 16px; flex-wrap: wrap; gap: 8px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .topbar-title { font-weight: 800; font-size: 15px; letter-spacing: .2px; }
+    .topbar-sub { font-size: 11.5px; color: #6b7280; }
+    .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    button.nav {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 7px; padding: 6px 12px; cursor: pointer; font-weight: 700; font-size: 12px;
+      white-space: nowrap;
+    }
+    button.nav.active { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.nav:hover:not(.active) { background: #e2e8f0; }
+    button.ai-chat {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 9px; padding: 7px 11px; cursor: pointer; font-weight: 700;
+      font-size: 12px; display: flex; align-items: center; gap: 7px; white-space: nowrap;
+    }
+    button.ai-chat.open { border-color: #0ea5e9; color: #0ea5e9; background: #dbeafe; }
+    button.ai-chat .ic {
+      width: 19px; height: 19px; border-radius: 5px; background: #f1f5f9;
+      border: 1px solid #cbd5e1; display: grid; place-items: center; font-size: 13px;
+    }
+    button.ai-chat.open .ic { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.logout {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 7px; padding: 6px 12px; cursor: pointer; font-weight: 600; font-size: 12px;
+      white-space: nowrap;
+    }
+    button.logout:hover { background: #e2e8f0; }
+
+    /* ---------- Main content ---------- */
+    .main {
+      margin-left: 210px; padding: 16px 20px 40px; min-height: 100vh;
+    }
+    .page-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .page-title { font-weight: 800; font-size: 17px; }
+    .page-sub { font-size: 12px; color: #6b7280; margin-top: 2px; }
+
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 9px; padding: 10px 13px; }
+    .kpi .sub { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: .3px; margin-bottom: 4px; }
+    .kpi .val { font-size: 19px; font-weight: 800; color: #0ea5e9; }
+
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 13px 15px; margin-bottom: 14px; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .card-title { font-weight: 700; font-size: 13px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px;
+    }
+    .badge.paid { background: #064e3b; color: #34d399; }
+    .badge.partial { background: #78350f; color: #fbbf24; }
+    .badge.unpaid { background: #7f1d1d; color: #f87171; }
+    .badge.confirmed { background: #1e40af; color: #bfdbfe; }
+    .badge.checkedin { background: #059669; color: #bbf7d0; }
+    .badge.reserved { background: #b45309; color: #fde68a; }
+
+    .btn { background: #0ea5e9; color: #fff; border: 0; border-radius: 7px;
+      padding: 6px 11px; cursor: pointer; font-weight: 600; font-size: 12px; }
+    .btn:hover { opacity: .9; }
+    .btn.ok { background: #059669; }
+    .btn.warn { background: #b45309; }
+    .btn.danger { background: #b91c1c; }
+    .btn.sec { background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827; }
+    .btn.sm { padding: 4px 8px; font-size: 11px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+    label { display: block; font-size: 11.5px; color: #6b7280; margin-bottom: 4px; font-weight: 600; }
+    input, select, textarea {
+      width: 100%; background: #fff; color: #111827; border: 1px solid #cbd5e1;
+      border-radius: 7px; padding: 7px 10px; font-size: 13px;
+    }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    th { color: #6b7280; font-weight: 600; font-size: 11px; text-transform: uppercase; }
+    tr:hover { background: #f8fafc; }
+
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; max-width: 420px; z-index: 99;
+      background: #1e293b; border: 1px solid #0ea5e9; color: #f8fafc;
+      padding: 11px 15px; border-radius: 10px; font-size: 13px; display: none;
+      box-shadow: 0 10px 25px rgba(0,0,0,.15);
+    }
+    .toast.err { border-color: #ef4444; background: #fee2e2; color: #991b1b; }
+
+    .empty { color: #9ca3af; font-size: 12.5px; padding: 20px; text-align: center; }
+
+    /* ---------- AI chat panel ---------- */
+    .agent-backdrop {
+      display: none; position: fixed; inset: 0;
+      background: rgba(2, 6, 23, 0.5); backdrop-filter: blur(3px); z-index: 55;
+    }
+    .agent-backdrop.open { display: block; }
+    .agent-panel {
+      position: fixed; top: 54px; right: 0;
+      width: 420px; height: calc(100vh - 54px);
+      background: #ffffff; border-left: 1px solid #e2e8f0;
+      box-shadow: -12px 0 35px rgba(0,0,0,.15);
+      display: flex; flex-direction: column; z-index: 60;
+      transform: translateX(100%); transition: transform .28s ease;
+    }
+    .agent-panel.open { transform: translateX(0); }
+    .agent-head {
+      padding: 10px 14px; border-bottom: 1px solid #e2e8f0;
+      display: flex; justify-content: space-between; align-items: center; background: #f8fafc;
+    }
+    .agent-head .meta strong { font-size: 13px; display: block; }
+    .agent-head .meta .sub { font-size: 11px; color: #6b7280; }
+    .agent-close { background: transparent; border: 0; color: #6b7280; cursor: pointer; font-size: 16px; padding: 4px; line-height: 1; }
+    .agent-close:hover { color: #111827; }
+    .agent-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+    .chip {
+      background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd;
+      border-radius: 999px; padding: 4px 9px; font-size: 10.5px; cursor: pointer; font-weight: 600;
+    }
+    .chip:hover { background: #bfdbfe; }
+    .agent-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 10px 12px; border-radius: 9px; font-size: 12.5px; line-height: 1.5; max-width: 97%; white-space: pre-wrap; }
+    .msg.user { align-self: flex-end; background: #0ea5e9; color: #fff; border-bottom-right-radius: 3px; }
+    .msg.bot { align-self: flex-start; background: #f1f5f9; border: 1px solid #e2e8f0; border-bottom-left-radius: 3px; }
+    .agent-input { padding: 10px 12px; border-top: 1px solid #e2e8f0; display: flex; gap: 8px; background: #f8fafc; }
+    .agent-input input { flex: 1; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 11px; font-size: 13px; }
+    .agent-input button { background: #0ea5e9; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+    .agent-input button:hover { opacity: .9; }
+
+    @media (max-width: 1080px) {
+      .sidebar { transform: translateX(-100%); transition: transform .28s ease; }
+      .sidebar.open { transform: translateX(0); }
+      .main { margin-left: 0; padding: 14px 16px 40px; }
+      .agent-panel { width: 100%; }
+      .topbar { padding: 0 14px; }
+    }
+  </style>
+"""
+
+# --- helper JS shared (api, toast, logout, agent chat) -----------------------
+_SHARED_JS = r"""
+  <script>
+    const rp = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
+    const MENU_LINKS = document.querySelectorAll(".menu-item");
+
+    async function logoutUser() {
+      try { await fetch("/api/logout", { method: "POST", credentials: "include" }); } catch (e) {}
+      document.cookie = "session_id=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT;";
+      location.href = "/login";
+    }
+
+    function toast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      if (!el) return;
+      el.textContent = msg;
+      el.className = isErr ? "toast err" : "toast";
+      el.style.display = "block";
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => { el.style.display = "none"; }, 4200);
+    }
+
+    async function api(url, payload) {
+      const opts = payload
+        ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload), credentials: "include" }
+        : { method: "GET", credentials: "include" };
+      const res = await fetch(url, opts);
+      if (res.status === 401) { toast("Sesi habis, silakan login lagi.", true); location.href = "/login"; throw new Error("not_authenticated"); }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Permintaan gagal");
+      return data;
+    }
+
+    const aiChatBtn = document.getElementById("aiChatBtn");
+    const agentPanel = document.getElementById("agentPanel");
+    const agentBackdrop = document.getElementById("agentBackdrop");
+
+    function toggleAgentPanel() {
+      const open = !agentPanel.classList.contains("open");
+      agentPanel.classList.toggle("open");
+      agentBackdrop.classList.toggle("open");
+      aiChatBtn.classList.toggle("open", open);
+    }
+
+    function highlightMenu(activeId) {
+      MENU_LINKS.forEach(m => m.classList.remove("active"));
+      const el = document.getElementById(activeId);
+      if (el) el.classList.add("active");
+    }
+
+    function esc(s) { return String(s || "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+    function fmtBot(txt) { return esc(txt).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`(.+?)`/g, "<code>$1</code>"); }
+    function appendAgentMsg(role, text, trace = []) {
+      const box = document.getElementById("agentMsgs");
+      if (!box) return;
+      const div = document.createElement("div");
+      div.className = "msg " + (role === "user" ? "user" : "bot");
+      let html = role === "user" ? esc(text) : fmtBot(text);
+      if (trace && trace.length) {
+        html += `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">` + trace.map(t => `<span style="background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:10px;padding:2px 7px;border-radius:6px;font-family:monospace">MCP: ${esc(t.tool)}</span>`).join("") + `</div>`;
+      }
+      div.innerHTML = html;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+    function usePrompt(txt) {
+      const inp = document.getElementById("agentInput");
+      if (inp) { inp.value = txt; sendAgent(); }
+    }
+    async function sendAgent() {
+      const inp = document.getElementById("agentInput");
+      if (!inp) return;
+      const text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      appendAgentMsg("user", text);
+      try {
+        const res = await api("/api/agent", { message: text, session_context: {} });
+        appendAgentMsg("bot", res.reply, res.trace || []);
+      } catch (e) {
+        appendAgentMsg("bot", "Error: " + e.message);
+        toast(e.message, true);
+      }
+    }
+  </script>
+"""
+
+# --- sidebar menu (dikustom active per halaman) -------------------------------
+def _sidebar(active_id: str) -> str:
+    items = [
+        ("dashboard",   "&#128197;", "Dashboard"),
+        ("frontdesk",   "&#127968;", "Front Desk"),
+        ("cashiering",  "&#128176;", "Cashiering"),
+        ("checkin",     "&#9992;",   "Check In"),
+        ("hk",          "&#128102;", "HK"),
+        ("reservation", "&#128737;", "Reservation"),
+        ("statistic",   "&#128200;", "Statistic"),
+        ("income",      "&#128176;", "Income"),
+        ("inventory",   "&#128204;", "Inventory"),
+        ("request",     "&#9998;",   "Request"),
+        ("history",     "&#128197;", "History"),
+        ("venue",       "&#127970;", "Venue"),
+        ("company",     "&#128107;", "Company"),
+        ("na",          "&#128337;", "NA"),
+        ("phone",       "&#9742;",   "Phone"),
+        ("flagreminder","&#128736;", "Flag Reminder"),
+        ("densitychart","&#128214;", "Density Chart"),
+        ("xls",         "&#128471;", "XLS"),
+        ("xreport",     "&#128195;", "Xreport"),
+        ("groupci",     "&#128733;", "Group CI"),
+        ("groupres",    "&#128737;", "Group Reservation"),
+    ]
+    lis = ""
+    for cid, ic, label in items:
+        a = ' class="menu-item active"' if cid == active_id else ' class="menu-item"'
+        lis += f'<a href="/{cid}"{a}><span class="ic">{ic}</span>{label}</a>'
+    return f"""<div class="sidebar">
+  <div class="sidebar-head">
+    <div class="brand-logo">Power Pro</div>
+    <div class="brand-sub">Hotel System<br>v8.5.2304.134</div>
+  </div>
+  <div class="sidebar-menu">{lis}</div>
+  <div class="sidebar-foot">P.T. Infotek Jaya Makmur<br>1999-2026</div>
+</div>"""
+
+# --- topbar (dikustom judul per halaman) -------------------------------------
+def _topbar(page_title: str, page_sub: str) -> str:
+    return f"""<div class="topbar">
+  <div class="topbar-left">
+    <div class="topbar-title">{page_title}</div>
+    <div class="topbar-sub">{page_sub}</div>
+  </div>
+  <div class="topbar-right">
+    <button class="nav" onclick="location.href='/'">Home</button>
+    <button class="nav" onclick="location.href='/dashboard'">Dashboard</button>
+    <button class="nav" onclick="location.href='/frontdesk'">Front Desk</button>
+    <button class="nav" onclick="location.href='/cashiering'">Cashiering</button>
+    <button class="ai-chat" id="aiChatBtn" title="Buka Asisten AI" onclick="toggleAgentPanel()">
+      <span class="ic">&#128172;</span>AI Chat
+    </button>
+    <button class="logout" onclick="logoutUser()">Keluar</button>
+  </div>
+</div>"""
+
+# --- AI panel + toast (di setiap halaman) ------------------------------------
+_AI_PANEL = r"""
+  <div id="toast" class="toast"></div>
+  <div class="agent-backdrop" id="agentBackdrop" onclick="toggleAgentPanel()"></div>
+  <aside class="agent-panel" id="agentPanel">
+    <div class="agent-head">
+      <div class="meta">
+        <strong>PowerFO AI Agent</strong>
+        <div class="sub">Terhubung via MCP (&#8594; hotel-mcp)</div>
+      </div>
+      <button class="agent-close" onclick="toggleAgentPanel(); return false;">&#215;</button>
+    </div>
+    <div class="agent-chips">
+      <button class="chip" onclick="usePrompt('Analisis tren occupancy untuk periode yang dipilih.')">Analisis Occ%</button>
+      <button class="chip" onclick="usePrompt('Apa itu Room Blocking?')">Glosarium</button>
+      <button class="chip" onclick="usePrompt('Tolong buat tiket bantuan it.')">Buat Tiket IT</button>
+    </div>
+    <div id="agentMsgs" class="agent-msgs">
+      <div class="msg bot">Halo! Saya asisten AI Power Pro Hotel. Ketik perintah apa saja atau pilih chip di atas.</div>
+    </div>
+    <div class="agent-input">
+      <input id="agentInput" placeholder="Contoh: buatkan reservation atas nama Rifaldi..." onkeydown="if(event.key==='Enter'){{sendAgent()}}" />
+      <button onclick="sendAgent()">Kirim</button>
+    </div>
+  </aside>
+"""
+
+
 FRONTDESK_HTML = r"""<!doctype html>
 <html lang="id">
 <head>
