@@ -86,72 +86,72 @@ LOGIN_HTML = r"""<!doctype html>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
     html, body { margin: 0; height: 100%; background: #ffffff; color: #111827; overflow-x: hidden; }
-    body { display: flex; align-items: center; justify-content: center; padding: 24px; }
+    body { display: flex; align-items: center; justify-content: center; padding: 40px 20px; }
 
-    /* decorative big flower bottom-left */
+    /* decorative big flower bottom-left (like reference) */
     .flower-big {
-      position: fixed; left: 0; bottom: 0; z-index: 0; opacity: 0.85;
-      width: min(260px, 40vw); height: auto; max-width: 90vw;
+      position: fixed; left: 0; bottom: 0; z-index: 0; opacity: 0.9;
+      width: min(220px, 35vw); height: auto; max-width: 90vw;
     }
     .flower-big circle.petal { fill: #22d3ee; }
     .flower-big circle.center { fill: #0ea5e9; }
 
     .card {
-      background: #f8fafc; border-radius: 20px;
-      padding: 40px 32px 36px; width: min(90vw, 460px); box-shadow: 0 32px 64px rgba(0,0,0,.16);
-      position: relative; z-index: 10; border: 1px solid #e2e8f0;
+      background: #ffffff; border-radius: 16px;
+      padding: 40px 36px 32px; width: min(92vw, 470px); box-shadow: 0 24px 48px rgba(0,0,0,.12);
+      position: relative; z-index: 10; border: 1px solid #e5e7eb;
     }
 
-    /* centered header: logo above title */
-    .header { text-align: center; margin-bottom: 6px; }
-    .logo { width: 64px; height: 64px; border-radius: 50%; background: #0ea5e9;
-      margin: 0 auto 14px auto; display: grid; place-items: center; }
+    /* header: logo left, title right (same row like reference) */
+    .header { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+    .logo { width: 56px; height: 56px; border-radius: 50%; background: #0ea5e9;
+      flex-shrink: 0; display: grid; place-items: center; }
     .logo circle.petal { fill: #22d3ee; }
     .logo circle.center { fill: #0ea5e9; }
-    .brand-title { font-weight: 800; font-size: 19px; letter-spacing: .2px; margin: 0; text-align: center; }
+    .brand-title { font-weight: 800; font-size: 20px; letter-spacing: .1px; margin: 0; }
 
-    .copyright { font-size: 11px; color: #6b7280; line-height: 1.7; margin-top: 10px; word-wrap: break-word; text-align: left; }
-    .registered { font-size: 11px; color: #6b7280; margin-top: 16px; text-align: left; }
-    .login-title { font-weight: 800; font-size: 18px; text-align: center; margin: 28px 0 22px; letter-spacing: .3px; }
+    .copyright { font-size: 10.5px; color: #6b7280; line-height: 1.6; margin-top: 6px; word-wrap: break-word; }
+    .registered { font-size: 10.5px; color: #6b7280; margin-top: 10px; }
+    .login-title { font-weight: 800; font-size: 19px; text-align: center; margin: 30px 0 24px; letter-spacing: .2px; }
 
-    label { display: block; font-size: 12.5px; color: #374151; margin-bottom: 8px; font-weight: 700; margin-top: 16px; text-align: left; }
-    input { width: 100%; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: 10px;
-      padding: 12px 14px; font-size: 15px; text-transform: uppercase; }
+    label { display: block; font-size: 12px; color: #374151; margin-bottom: 7px; font-weight: 700; margin-top: 18px; }
+    input { width: 100%; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: 8px;
+      padding: 11px 13px; font-size: 14px; text-transform: uppercase; }
     input::placeholder { color: #9ca3af; }
     input[type="password"] { text-transform: none; }
-    input:focus { outline: 0; border-color: #0ea5e9; box-shadow: 0 0 0 3px rgba(14,165,230,.14); }
+    input:focus { outline: 0; border-color: #0ea5e9; box-shadow: 0 0 0 3px rgba(14,165,230,.12); }
 
-    .btn-row { display: flex; gap: 14px; margin-top: 32px; flex-wrap: wrap; }
-    button { border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 18px; font-size: 14px;
-      font-weight: 800; cursor: pointer; background: #fff; color: #111827; flex: 1 1 45%; min-width: 130px; }
+    .btn-row { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+    button { border: 1px solid #cbd5e1; border-radius: 8px; padding: 11px 16px; font-size: 13px;
+      font-weight: 800; cursor: pointer; background: #fff; color: #111827; flex: 1 1 45%; min-width: 120px; }
     button.login { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
     button.login:hover { background: #0284c7; }
     button.exit:hover { background: #f1f5f9; }
 
-    .err { color: #dc2626; font-size: 12.5px; font-weight: 700; text-align: center; margin-top: 14px; display: none; }
+    .err { color: #dc2626; font-size: 12px; font-weight: 700; text-align: center; margin-top: 14px; display: none; }
 
     .footer-rest {
-      position: fixed; right: 20px; bottom: 18px; z-index: 5;
-      font-size: 9.5px; color: #9ca3af; text-align: right; line-height: 1.55;
-      max-width: 42vw; word-wrap: break-word; overflow-wrap: break-word;
+      position: fixed; right: 24px; bottom: 24px; z-index: 5;
+      font-size: 9px; color: #9ca3af; text-align: right; line-height: 1.5;
+      max-width: 38vw; word-wrap: break-word; overflow-wrap: break-word;
     }
     .footer-rest b { color: #111827; }
 
     /* small screens */
     @media (max-width: 480px) {
-      body { padding: 16px; }
+      body { padding: 20px 16px; }
       .flower-big { display: none; }
-      .card { padding: 32px 22px 28px; width: min(94vw, 400px); border-radius: 16px; }
-      .logo { width: 52px; height: 52px; margin-bottom: 12px; }
-      .brand-title { font-size: 17px; }
-      .copyright { font-size: 10.5px; margin-top: 8px; }
-      .registered { font-size: 10.5px; margin-top: 14px; }
-      .login-title { font-size: 17px; margin: 24px 0 18px; }
-      label { font-size: 12px; margin-top: 14px; }
-      input { padding: 11px 13px; font-size: 14px; }
-      .btn-row { flex-direction: column; gap: 10px; margin-top: 28px; }
-      button { flex: 1 1 100%; min-width: 0; width: 100%; padding: 12px; }
-      .footer-rest { font-size: 9px; max-width: 80vw; right: 12px; bottom: 10px; }
+      .card { padding: 32px 24px 26px; width: min(94vw, 400px); border-radius: 14px; }
+      .logo { width: 48px; height: 48px; }
+      .brand-title { font-size: 18px; }
+      .copyright { font-size: 10px; margin-top: 4px; }
+      .registered { font-size: 10px; margin-top: 8px; }
+      .login-title { font-size: 18px; margin: 24px 0 20px; }
+      label { font-size: 11.5px; margin-top: 16px; }
+      input { padding: 10px 12px; font-size: 13.5px; }
+      .btn-row { flex-direction: column; gap: 10px; margin-top: 26px; }
+      button { flex: 1 1 100%; min-width: 0; width: 100%; padding: 11px; }
+      .footer-rest { font-size: 8.5px; max-width: 85vw; right: 12px; bottom: 12px; }
     }
   </style>
 </head>
