@@ -1,155 +1,381 @@
-# notes-mcp — Belajar Bikin MCP Server Open-Source dari Nol (Gratis)
+# Power Pro Hotel System — MCP Server + Web Dashboard
 
-Proyek ini adalah **Local Notes & Task Manager MCP Server** yang dibangun dari nol menggunakan **Python + Official MCP SDK (`mcp`)** — 100% gratis, tanpa API key berbayar, dan mengikuti standar produksi proyek open-source.
+Project ini adalah **Hotel PMS (Property Management System)** berbasis **MCP (Model Context Protocol)** yang dibangun dengan **Python + Official MCP SDK (`mcp`)**. Ada 2 sisi:
+
+- **MCP Server** (`src/hotel_mcp/server.py`) — 33 tools + 8 resources, bisa dipanggil AI client (Claude Desktop, Cursor, dll.) lewat stdio / HTTP.
+- **Web Dashboard** (`src/hotel_mcp/web.py`) — Starlette + Uvicorn, halaman Login, Dashboard, Front Desk, dan Cashiering yang frontend-nya memanggil API REST langsung.
+
+100% gratis, tanpa API key berbayar, SQLite bawaan sebagai database.  
+Login default: user `ADMIN` / password `pps88`. Server stabil di port `8850`.
 
 ---
 
-## 1. Apa itu MCP (Model Context Protocol)?
+## 0. Workflow Singkat — Dari Depan ke Belakang
 
-**MCP** adalah protokol terbuka (berbasis **JSON-RPC 2.0**) yang menjadi standar cara aplikasi AI (**Host/Client** seperti Claude Desktop, Cursor, VS Code, atau client Python buatan sendiri) berkomunikasi dengan sumber data & aksi eksternal (**MCP Server**).
+Berikut alur data dari layar pengguna (frontend) hingga database (backend), **dari depan kebelakang**:
 
 ```text
-+-------------------+      JSON-RPC 2.0       +----------------------+
-|   MCP Host / AI   | <=====================> |  notes-mcp (Server)  |
-| (ClientSession)   |   stdio / HTTP Stream   |  Tools/Res/Prompts   |
-+-------------------+                         +----------------------+
-                                                         |
-                                                         v
-                                              +----------------------+
-                                              | ./data/ (Markdown &  |
-                                              | todos.json lokal)    |
-                                              +----------------------+
+[Pengguna / AI Client]
+        │
+        ▼
+┌───────────────┐      HTTP / JSON        ┌─────────────────────┐
+│   Web UI      │ ◄─────────────────────► │   Starlette Web     │
+│ (Login,       │      (API REST)         │   hotel_mcp.web     │
+│  Dashboard,   │                           │  - /api/login       │
+│  Cashiering,  │                           │  - /api/fo/query    │
+│  Front Desk,  │                           │  - /api/invoice     │
+│  AI Chat)     │                           │  - /api/charges     │
+│  (port 8850)  │                           │  - /api/payments    │
+└───────────────┘                           │  - /api/agent       │
+        │                                   │  - /api/erp/execute │
+        │                                   └──────────┬────────┘
+        │                                              │
+        ▼                                              ▼
+┌───────────────┐      MCP (stdio/HTTP)   ┌─────────────────────┐
+│   AI Host     │ ◄─────────────────────► │  MCP Server         │
+│ (Claude,      │      JSON-RPC 2.0       │  hotel_mcp.server   │
+│  Cursor, dll) │                           │  - 33 tools         │
+└───────────────┘                           │  - 8 resources      │
+                                            └──────────┬────────┘
+                                                       │
+                                                       ▼
+                                            ┌─────────────────────┐
+                                            │   SQLite (hotel.db) │
+                                            │  HotelStorage PMS   │
+                                            └─────────────────────┘
 ```
 
-### Dua Transport Utama:
-1. **`stdio` (Standard Input/Output)** — Client menjalankan server sebagai subprocess lokal. Semua pesan JSON-RPC lewat `stdin`/`stdout`. **Aturan wajib**: jangan pernah `print()` ke `stdout` di server `stdio`! Semua log harus ke `sys.stderr`.
-2. **`streamable-http`** — Server berjalan sebagai web service HTTP untuk remote/cloud deployment.
+Langkah kerja dari depan ke belakang:
+
+| Tahap | Apa yang terjadi | File / Komponen |
+|-------|------------------|-----------------|
+| **1. Frontend** | Pengguna buka browser, login, pilih halaman (Dashboard / Cashiering / Front Desk), atau AI ketik perintah | `web.py` (`LOGIN_HTML`, `DASHBOARD_HTML`, `FRONTDESK_HTML`, `CASHIERING_HTML`) |
+| **2. Web API** | Frontend memanggil endpoint REST (`/api/fo/query`, `/api/invoice/{code}`, `/api/charges`, `/api/payments`, `/api/agent`) | `web.py` (rute Starlette + session cookie) |
+| **3. MCP Server** | Web / AI client memanggil MCP tool melalui JSON-RPC (2-step confirmation untuk aksi destruktif) | `server.py` (`create_server`, 33 tools, 8 resources) |
+| **4. Storage** | Semua query / mutasi diteruskan ke HotelStorage SQLite PMS (booking, invoice, charge, payment, housekeeping, AR/AP/GL, POS, inventory, engineering, IT, ERP) | `db.py` (`HotelStorage`) |
+| **5. Database** | Data disimpan di `hotel.db` (SQLite) — satu file, tanpa server database terpisah | `hotel.db` (dibuat otomatis saat pertama kali dijalankan) |
 
 ---
 
-## 2. Tiga Primitif Inti MCP di Proyek Ini
+## 1. Apa yang Ada di Project Ini
 
-| Primitif | Siapa yang mengontrol? | Fungsi | Contoh di `notes-mcp` |
-| --- | --- | --- | --- |
-| **Tools** | Model (AI memilih kapan memanggil) | Melakukan aksi / mutasi / query deterministik | `save_note`, `list_notes`, `read_note`, `search_notes`, `delete_note`, `add_todo`, `list_todos`, `toggle_todo`, `delete_todo`, `get_summary` |
-| **Resources** | Application / Client | Membaca konteks read-only via URI | `notes://index`, `notes://todos`, `notes://note/{note_id}` |
-| **Prompts** | User (dipilih manual sebagai template) | Template prompt siap pakai untuk workflow AI | `daily_standup_summary`, `organize_notes` |
+| Komponen | Isi |
+|----------|-----|
+| **MCP Server** | 33 tools mencakup 10 departemen PowerFO (FO, HK, AR, AP, GL, POS, Inventory, Engineering, IT, ERP) + Glossary, Troubleshoot, Analyze, ERP Execute |
+| **MCP Resources** | 8 resource read-only via URI (rooms, policies, booking, invoice, room rack, night audits, glossary, audit logs) |
+| **Web Dashboard** | Login (match desain referensi), Dashboard, Front Desk, Cashiering (guest folio + extra charge + pembayaran), side panel AI Chat |
+| **Agent AI** | `run_agent_turn` dengan dataset routing, guardrails, dan 2-step confirmation untuk aksi write |
+| **Database** | SQLite PMS (`db.py`, `HotelStorage`) — semua metode query baru sudah ada |
+| **Dataset** | `src/hotel_mcp/datasets/hotel_mcp_dataset_1100.jsonl` (1100 record) |
+| **Tests** | 18 tes (`pytest`) — semua lolos |
+| **Runner Windows** | `run.bat` — tanpa venv, install langsung ke system Python, port 8850 |
 
 ---
 
-## 3. Struktur Proyek
+## 2. Struktur Proyek
 
 ```text
 Project-buat-MCP/
-├── pyproject.toml            # Packaging Python modern + CLI entry point `notes-mcp`
-├── LICENSE                   # Lisensi open-source MIT
+├── README.md               # Panduan ini (workflow depan ke belakang)
+├── LICENSE                 # MIT
 ├── .gitignore
-├── src/notes_mcp/
+├── pyproject.toml          # Packaging + entry point (hotel-mcp, hotel-web)
+├── run.bat                 # Windows: jalankan web server di port 8850 (system Python, no venv)
+├── UI.zip                  # Referensi screenshot UI asli PowerFO
+├── hotel_mcp_ai_dataset_1100.zip
+├── src/hotel_mcp/
 │   ├── __init__.py
-│   ├── storage.py            # Layer penyimpanan Markdown & JSON + proteksi path-traversal
-│   └── server.py             # MCPServer (Tools, Resources, Prompts, stdio/HTTP)
+│   ├── server.py           # MCP server: 33 tools + 8 resources
+│   ├── web.py              # Starlette web app: login, dashboard, frontdesk, cashiering, API REST
+│   ├── db.py               # HotelStorage SQLite PMS (semua metode query/mutasi)
+│   ├── agent.py            # run_agent_turn, dataset routing, guardrails, 2-step confirm
+│   ├── dataset_loader.py   # Loader dataset JSONL
+│   ├── powerpro_erp.py     # Modul ERP eksekusi
+│   └── datasets/
+│       └── hotel_mcp_dataset_1100.jsonl
 ├── scripts/
-│   ├── test_client.py          # Demo MCP Client end-to-end lewat stdio
+│   ├── test_client.py          # Demo MCP client end-to-end (stdio)
 │   ├── interactive_sandbox.py  # Sandbox CLI interaktif (tanpa Node.js)
-│   └── local_llm_client.py     # Contoh bridge ke LLM lokal gratis (Ollama / llama.cpp)
+│   └── local_llm_client.py     # Bridge ke LLM lokal (Ollama / llama.cpp)
+├── tests/
+│   ├── test_hotel_mcp.py       # Test MCP server
+│   ├── test_mcp_server.py      # Test MCP protocol
+│   ├── test_dataset_1100.py    # Test dataset
+│   └── test_agent_100_prompts.py # Test agent 100 prompt
 ├── docs/
-│   └── replikasi-lokal-mcp.png # Visual alur & hasil eksekusi lokal
-└── tests/
-    └── test_mcp_server.py      # Unit test storage + end-to-end MCP protocol test
+│   ├── replikasi-lokal-hotel-mcp.png
+│   └── ANTIGRAVITY_CLI_GUIDE.md
+└── ui_reference/             # 24 screenshot referensi UI (PNG)
 ```
 
 ---
 
-## 4. Cara Install & Menjalankan Lokal (100% Gratis)
+## 3. Cara Install & Jalankan (Windows / Lokal)
 
-Pastikan sudah terpasang **Python >= 3.10**.
+Pakai `run.bat` (termudah, tanpa venv, install langsung ke system Python):
 
 ```bash
-# 1. Buat virtual environment
+# Clone repo
+git clone https://github.com/Aldi451/Project-buat-MCP.git
+cd Project-buat-MCP
+
+# Jalankan di Windows
+run.bat
+```
+
+`run.bat` akan:
+1. Cek Python ada di PATH (`python` atau `python3`)
+2. Install `starlette`, `uvicorn`, `mcp>=2.0.0`, `pydantic` ke system Python
+3. Install package secara editable (`pip install -e .`)
+4. Jalankan uvicorn di `http://0.0.0.0:8850`
+5. Tampilkan info login default: `ADMIN` / `pps88`
+
+### Atau jalan manual (macOS / Linux / terminal)
+
+```bash
+# Buat venv (opsional tapi disarankan)
 python3 -m venv .venv
+.venv/bin/pip install --upgrade pip
+.venv/bin/pip install starlette uvicorn "mcp>=2.0.0" pydantic
+.venv/bin/pip install --no-deps -e .
 
-# 2. Install package dalam mode editable + pytest
-.venv/bin/pip install -e ".[dev]"
+# Jalankan web dashboard
+PYTHONPATH=src .venv/bin/python -m uvicorn hotel_mcp.web:create_web_app --factory --host 0.0.0.0 --port 8850
+
+# Atau jalankan MCP server langsung (stdio)
+.venv/bin/hotel-mcp
 ```
 
-### Menjalankan Server Secara Langsung (`stdio`)
-```bash
-.venv/bin/notes-mcp --data-dir ./data
-```
-*(Saat dijalankan langsung di terminal, server menunggu frame JSON-RPC di `stdin`. Untuk melihatnya beraksi dengan client sungguhan, jalankan script demo di bawah!)*
+Buka browser: `http://localhost:8850` → login dengan `ADMIN` / `pps88`.
 
 ---
 
-## 5. Testing & Debugging Lokal
+## 4. Workflow Pengguna — Dari Depan ke Belakang
 
-### A. Demo Interaktif Client <-> Server (`stdio`)
-Script ini mensimulasikan MCP Host yang menyalakan server, melakukan handshake `initialize`, mengecek capabilities, memanggil tools, membaca resources, dan mengambil prompt:
+### 4.1 Login
+Buka `http://localhost:8850/login`. Masukkan:
+- **User ID:** `ADMIN`
+- **Password:** `pps88`
 
-```bash
-.venv/bin/python scripts/test_client.py
-```
+Sesi disimpan dalam cookie (`session_id`, HttpOnly). Setelah login, redirect ke `/dashboard`.
 
-### B. Automated Test Suite (`pytest`)
-```bash
-.venv/bin/pytest -v
-```
+### 4.2 Dashboard (`/dashboard`)
+Ringkasan sekejap hotel: occupancy hari ini, estimasi ADR, RevPAR, arrivals/departures. Data dari endpoint `/api/powerfo` yang ambil dari `HotelStorage` + rack kamar.
 
-### C. Interactive CLI Sandbox (Tanpa Node.js, 100% Gratis)
-Kalau belum install Node.js/MCP Inspector, gunakan sandbox CLI bawaan untuk memilih Tool/Resource/Prompt secara interaktif di terminal:
-```bash
-.venv/bin/python scripts/interactive_sandbox.py
-```
+### 4.3 Cashiering (`/cashiering`) — FO Cashier / Guest Folio
+Halaman untuk kasir Front Office:
+1. **Pilih booking** dari dropdown → buka Guest Folio (subtotal kamar, extra charge, PPN 11%, grand total, sudah dibayar, sisa tagihan).
+2. **Post Extra Charge** — tambah charge ke folio (kategori: breakfast, extra bed, laundry, minibar, late checkout, lainnya) via `/api/charges`.
+3. **Terima Pembayaran / DP** — catat pembayaran (metode: QRIS, transfer, cash, EDC/Card) via `/api/payments`.
+4. **Cetak Folio** — `window.print()`.
+5. **Side panel AI Chat** — ketik perintah bebas atau pilih chip (Analisis Occ%, Glosarium, Buat Tiket IT) yang menghubungi `/api/agent` (MCP).
 
-### D. Testing Visual dengan MCP Inspector (Butuh Node.js)
-Jika ingin UI web interaktif untuk klik-klik tools/resources/prompts:
-```bash
-npx @modelcontextprotocol/inspector .venv/bin/notes-mcp --data-dir ./data
-# Atau jika memakai `uv` + `mcp[cli]`:
-uv run mcp dev src/notes_mcp/server.py
-```
+### 4.4 Front Desk (`/frontdesk`)
+Manajemen reservasi, check-in/check-out, status kamar, housekeeping, dan guest request.
 
-### E. Sambungkan ke LLM Lokal Gratis (`llama.cpp` / Ollama)
-Untuk menguji tool calling langsung dengan model lokal (tanpa API key berbayar), jalankan Ollama atau `llama-server` lalu jalankan:
-```bash
-LOCAL_LLM_URL=http://localhost:11434/v1/chat/completions \
-LOCAL_LLM_MODEL=qwen2.5:3b \
-.venv/bin/python scripts/local_llm_client.py "Catat ide belajar MCP dan buat todo high priority"
-```
+### 4.5 AI Chat (via MCP)
+Di setiap halaman ada tombol **AI Chat**. Ketik perintah dalam bahasa Indonesia, contoh:
+- *"Buatkan reservation atas nama Rifaldi kamar 101 check-in 2026-12-08 check-out 2026-12-09"*
+- *"Analisis tren occupancy untuk periode yang dipilih"*
+- *"Apa itu Room Blocking?"* (glossary)
+- *"Tolong buat tiket bantuan IT"*
+
+Agent akan route ke tool yang sesuai, kalau aksi mengubah data akan minta konfirmasi 2 langkah dulu.
 
 ---
 
-## 6. Cara Pasang ke Client Populer (Claude Desktop, Antigravity, Cursor, VS Code)
+## 5. 33 MCP Tools — Dari Depan ke Belakang
 
-Semua aplikasi AI memakai konfigurasi JSON yang serupa. Wajib pakai **path absolut lengkap** (di Windows gunakan `\\`, contoh `C:\\Users\\nama\\Project-buat-MCP\\.venv\\Scripts\\notes-mcp.exe`).
+Dikelompokkan per departemen PowerFO (10 departemen) + utilitas umum.
+
+### Front Office & OTA (Q01–Q35)
+| Tool | Fungsi |
+|------|--------|
+| `check_availability` | Cek ketersediaan kamar untuk tanggal tamu |
+| `create_booking` | Buat reservasi baru |
+| `get_booking` | Lihat detail booking berdasarkan kode |
+| `list_bookings` | Daftar semua booking |
+| `cancel_booking` | Batalkan booking (butuh `confirm=true`) |
+| `update_stay_status` | Ubah status inap (check-in, check-out, dll.) |
+| `extend_stay` | Perpanjang tanggal check-out |
+| `mark_no_show` | Tandai tamu tidak datang |
+| `upsert_guest_profile` | Simpan / update profil tamu |
+| `get_guest_history` | Riwayat tamu berdasarkan query |
+| `generate_invoice` | Buat invoice dari booking |
+| `add_charge` | Tambah extra charge ke folio |
+| `record_payment` | Catat pembayaran |
+| `run_night_audit` | Jalankan night audit harian |
+| `occupancy_report` | Laporan occupancy untuk tanggal tertentu |
+| `get_room_rack` | Snapshot rack kamar (7 hari default) |
+
+### Housekeeping (Q16–Q25)
+| Tool | Fungsi |
+|------|--------|
+| `update_room_housekeeping` | Update status kebersihan kamar (clean, dirty, inspected, dll.) |
+
+### Accounting AR (Q36–Q45)
+| Tool | Fungsi |
+|------|--------|
+| `ar_query` | Query piutang / account receivable |
+
+### Accounting AP (Q46–Q53)
+| Tool | Fungsi |
+|------|--------|
+| `ap_query` | Query utang / account payable |
+
+### General Ledger & Finance (Q54–Q65)
+| Tool | Fungsi |
+|------|--------|
+| `gl_finance_query` | Query buku besar / keuangan |
+
+### POS & F&B (Q66–Q75)
+| Tool | Fungsi |
+|------|--------|
+| `pos_query` | Query transaksi POS / F&B |
+
+### Inventory & Purchasing (Q76–Q83)
+| Tool | Fungsi |
+|------|--------|
+| `inventory_query` | Query stok barang & pembelian |
+
+### Engineering & Maintenance (Q84–Q89)
+| Tool | Fungsi |
+|------|--------|
+| `engineering_query` | Query engineering & maintenance |
+
+### IT Support & SysAdmin (Q90–Q100)
+| Tool | Fungsi |
+|------|--------|
+| `it_admin_query` | Query IT support & administrasi sistem |
+
+### Utilitas Umum
+| Tool | Fungsi |
+|------|--------|
+| `glossary_lookup` | Cari istilah di glosarium (200 istilah) |
+| `troubleshoot_issue` | Diagnostik masalah |
+| `analyze_hotel_metrics` | Analisis metrik & KPI hotel |
+| `execute_erp_action` | Eksekusi aksi ERP (2-step confirmation + audit) |
+
+Total: **33 tools**.
+
+---
+
+## 6. 8 MCP Resources (Read-Only via URI)
+
+Semua resource hanya untuk membaca konteks, diakses via URI:
+
+| URI | Isi |
+|-----|-----|
+| `rooms://index` | Daftar kamar |
+| `policies://index` | Kebijakan hotel |
+| `booking://{kode}` | Detail booking |
+| `invoice://{kode}` | Detail invoice |
+| `room-rack://index` | Snapshot rack kamar |
+| `night-audits://index` | Riwayat night audit |
+| `glossary://index` | Istilah glosarium |
+| `audit-logs://index` | Log audit sistem |
+
+---
+
+## 7. API Endpoint Web (REST)
+
+Semua endpoint butuh sesi login (`ADMIN`/`pps88`) kecuali `/api/login`.
+
+| Endpoint | Method | Fungsi |
+|----------|--------|--------|
+| `/api/login` | POST | Login, dapatkan session cookie |
+| `/api/logout` | POST | Keluar / hapus sesi |
+| `/api/powerfo` | GET | Ringkasan dashboard (occupancy, ADR, RevPAR, arrivals, departures) |
+| `/api/bookings` | POST | Buat booking baru |
+| `/api/invoice/{kode}` | GET | Lihat invoice & folio booking |
+| `/api/charges` | POST | Tambah extra charge |
+| `/api/payments` | POST | Catat pembayaran |
+| `/api/requests` | POST | Buat guest request |
+| `/api/request-status` | ... | Update status request |
+| `/api/guests` | ... | Data tamu |
+| `/api/night-audit` | POST | Jalankan night audit |
+| `/api/agent` | POST | Kirim pesan ke AI agent (MCP) |
+| `/api/action` | POST | Eksekusi aksi agent |
+| `/api/fo/query` | POST | Query Front Office |
+| `/api/hk/query` | POST | Query Housekeeping |
+| `/api/ar/query` | POST | Query AR |
+| `/api/ap/query` | POST | Query AP |
+| `/api/gl/query` | POST | Query GL / Keuangan |
+| `/api/pos/query` | POST | Query POS |
+| `/api/inventory/query` | POST | Query Inventory |
+| `/api/engineering/query` | POST | Query Engineering |
+| `/api/it/query` | POST | Query IT |
+| `/api/glossary` | POST | Cari glosarium |
+| `/api/troubleshoot` | POST | Diagnostik masalah |
+| `/api/analyze` | POST | Analisis metrik |
+| `/api/erp/execute` | POST | Eksekusi ERP |
+
+Halaman HTML:
+| Route | Fungsi |
+|-------|--------|
+| `/login` | Halaman login |
+| `/dashboard` | Dashboard |
+| `/frontdesk` | Front Desk |
+| `/cashiering` | Cashiering / Guest Folio |
+
+---
+
+## 8. Testing
+
+Semua tes menggunakan `pytest`:
+
+```bash
+.venv/bin/pytest -q
+```
+
+Hasil: **18 passed**.  
+Tes mencakup MCP server, protocol, dataset 1100, dan agent 100 prompt.
+
+---
+
+## 9. Hubungkan ke AI Client (Claude Desktop, Cursor, dll.)
+
+Config MCP client (path harus **absolut**):
 
 ```json
 {
   "mcpServers": {
-    "notes-mcp": {
-      "command": "/ABSOLUTE/PATH/TO/Project-buat-MCP/.venv/bin/notes-mcp",
-      "args": ["--data-dir", "/ABSOLUTE/PATH/TO/Project-buat-MCP/data"]
+    "hotel-mcp": {
+      "command": "/ABSOLUTE/PATH/TO/Project-buat-MCP/.venv/bin/hotel-mcp",
+      "args": []
     }
   }
 }
 ```
 
-Lokasi file config:
-- **Claude Desktop**: Settings -> Developer -> Edit Config (`~/Library/Application Support/Claude/claude_desktop_config.json` di macOS, `%APPDATA%\Claude\claude_desktop_config.json` di Windows)
-- **Antigravity / Antigravity CLI (`agy`)**: `~/.gemini/config/mcp_config.json` (lalu cek status dengan `/mcp`)
-- **Cursor**: `~/.cursor/mcp.json` atau `.cursor/mcp.json` di root proyek
+Lokasi config:
+- **Claude Desktop**: `Settings → Developer → Edit Config`
+- **Cursor**: `~/.cursor/mcp.json` atau `.cursor/mcf.json` di root project
+- **Antigravity CLI (`agy`)**: `~/.gemini/config/mcp_config.json`
+
+Lalu restart penuh aplikasi client agar konfigurasi terbaca.
 
 ---
 
-## 7. Checklist Best Practices & 3 Kesalahan Paling Umum
+## 10. Credential Default & Catatan
 
-### 3 Kesalahan Paling Umum Pemula MCP:
-1. **Memakai `print()` ke `stdout` pada server `stdio`** — `stdout` khusus untuk frame JSON-RPC. Selalu pakai `logging` ke `sys.stderr`.
-2. **Menulis path relatif di config JSON client** — Host/AI client tidak tahu working directory proyekmu; selalu pakai path absolut.
-3. **Lupa restart penuh aplikasi client** — Setelah mengubah config JSON, tutup penuh aplikasi (Quit, bukan cuma minimize/tutup jendela), lalu buka lagi.
+| Item | Nilai |
+|------|-------|
+| User ID | `ADMIN` |
+| Password | `pps88` |
+| Port web | `8850` |
+| Database | `hotel.db` (SQLite, otomatis dibuat) |
+| Dataset | `hotel_mcp_dataset_1100.jsonl` (1100 record) |
 
-### Prinsip Desain MCP yang Baik:
-1. **Docstring = Prompt untuk AI** — LLM tidak membaca isi kode Python-mu; tulis docstring yang membedakan kapan memakai tiap tool (misal `list_notes` vs `read_note` vs `search_notes`).
-2. **Filter Deterministik Anti-Halusinasi** — Beri parameter terstruktur (`status`, `priority`, `tag`, `query`) serta `get_summary()` agar AI menjawab dari data pasti, bukan menebak.
-3. **Validasi input & keamanan path** — Selalu sanitasi ID/path (`validate_note_id`) agar LLM tidak bisa melakukan path traversal (`../`).
-4. **Gunakan `ToolAnnotations`** (`read_only_hint`, `destructive_hint`, `idempotent_hint`, `open_world_hint`) agar client AI tahu tool mana yang aman dibaca vs berbahaya/menghapus data.
-5. **Selalu sertakan `tests/` & `LICENSE`** — Agar proyek siap di-publish gratis ke GitHub & PyPI (`python -m build && twine upload dist/*`).
+**Catatan penting:**
+- Aksi yang mengubah data (create booking, cancel, charge, payment, ERP execute) melalui agent memakai **2-step confirmation** — agent akan minta konfirmasi sebelum dieksekusi.
+- Semua endpoint web terlindungi sesi login. Jika sesi habis (401), frontend otomatis redirect ke `/login`.
+- Repo PowerFO asli (`https://github.com/Aldi451/PowerFO.git`) private (403), tidak bisa di-clone — referensi utama adalah `server.py` lokal.
+
+---
+
+## 11. Lisensi
+
+MIT — lihat `LICENSE`.
+
+Dibangun oleh Aldi451. Gas! 🚀
