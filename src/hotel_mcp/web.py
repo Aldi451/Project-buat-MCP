@@ -658,6 +658,437 @@ FRONTDESK_HTML = r"""<!doctype html>
 </body>
 </html>"""
 
+# HTML — Halaman Cashiering (PowerFO FO Cashier / Guest Folio)
+# ---------------------------------------------------------------------------
+CASHIERING_HTML = r"""<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cashiering — Power Pro Hotel System</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    html, body { margin: 0; background: #f8fafc; color: #111827; overflow-x: hidden; }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 60;
+      background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      height: 56px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 22px; flex-wrap: wrap; gap: 10px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .logo {
+      background: linear-gradient(135deg, #2563eb, #06b6d4); color: #fff;
+      font-weight: 800; padding: 6px 11px; border-radius: 8px; font-size: 14px; letter-spacing: .4px;
+    }
+    .title { font-weight: 700; font-size: 16px; }
+    .sub { color: #6b7280; font-size: 12px; }
+
+    .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    button.nav {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px;
+    }
+    button.nav.active { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.nav:hover { background: #e2e8f0; }
+    button.ai-chat {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 10px; padding: 8px 11px; cursor: pointer; font-weight: 700;
+      font-size: 12.5px; display: flex; align-items: center; gap: 8px;
+    }
+    button.ai-chat.open { border-color: #0ea5e9; color: #0ea5e9; background: #dbeafe; }
+    button.ai-chat .ic {
+      width: 20px; height: 20px; border-radius: 6px; background: #f1f5f9;
+      border: 1px solid #cbd5e1; display: grid; place-items: center; font-size: 15px;
+    }
+    button.ai-chat.open .ic { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.logout {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 12.5px;
+    }
+    button.logout:hover { background: #e2e8f0; }
+
+    .wrap { max-width: 1400px; margin: 0 auto; padding: 16px 22px 40px; }
+
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 11px 14px; }
+    .kpi-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: #0ea5e9; }
+
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 11px; padding: 14px 16px; margin-bottom: 14px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px;
+    }
+    .paid { background: #064e3b; color: #34d399; }
+    .partial { background: #78350f; color: #fbbf24; }
+    .unpaid { background: #7f1d1d; color: #f87171; }
+    .overpaid { background: #0c4a6e; color: #38bdf8; }
+
+    button {
+      background: #0ea5e9; color: #fff; border: 0; border-radius: 7px;
+      padding: 6px 11px; cursor: pointer; font-weight: 600; font-size: 12px;
+    }
+    button:hover { opacity: .9; }
+    button.ok { background: #059669; }
+    button.warn { background: #b45309; }
+    button.danger { background: #b91c1c; }
+    button.sec { background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827; }
+    button.sm { padding: 4px 8px; font-size: 11.5px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    label { display: block; font-size: 11.5px; color: #6b7280; margin-bottom: 4px; font-weight: 600; }
+    input, select, textarea {
+      width: 100%; background: #fff; color: #111827; border: 1px solid #cbd5e1;
+      border-radius: 7px; padding: 7px 10px; font-size: 13px;
+    }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    th { color: #6b7280; font-weight: 600; font-size: 11.5px; text-transform: uppercase; }
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; max-width: 420px; z-index: 99;
+      background: #1e293b; border: 1px solid #0ea5e9; color: #f8fafc;
+      padding: 11px 15px; border-radius: 10px; font-size: 13px; display: none; box-shadow: 0 10px 25px rgba(0,0,0,.15);
+    }
+    .toast.err { border-color: #ef4444; background: #fee2e2; color: #991b1b; }
+
+    .agent-backdrop {
+      display: none; position: fixed; inset: 0;
+      background: rgba(2, 6, 23, 0.5); backdrop-filter: blur(3px);
+      z-index: 55;
+    }
+    .agent-backdrop.open { display: block; }
+    .agent-panel {
+      position: fixed; top: 56px; right: 0;
+      width: 430px; height: calc(100vh - 56px);
+      background: #ffffff; border-left: 1px solid #e2e8f0;
+      box-shadow: -12px 0 35px rgba(0,0,0,.15);
+      display: flex; flex-direction: column; z-index: 60;
+      transform: translateX(100%); transition: transform .28s ease;
+    }
+    .agent-panel.open { transform: translateX(0); }
+
+    .agent-head {
+      padding: 10px 14px; border-bottom: 1px solid #e2e8f0;
+      display: flex; justify-content: space-between; align-items: center;
+      background: #f8fafc;
+    }
+    .agent-head .meta strong { font-size: 14px; display: block; }
+    .agent-head .meta .sub { font-size: 11px; color: #6b7280; }
+    .agent-close { background: transparent; border: 0; color: #6b7280; cursor: pointer; font-size: 17px; padding: 4px; line-height: 1; }
+    .agent-close:hover { color: #111827; }
+
+    .agent-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+    .chip {
+      background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd;
+      border-radius: 999px; padding: 4px 9px; font-size: 11px; cursor: pointer; font-weight: 600;
+    }
+    .chip:hover { background: #bfdbfe; }
+
+    .agent-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; max-width: 97%; white-space: pre-wrap; }
+    .msg.user { align-self: flex-end; background: #0ea5e9; color: #fff; border-bottom-right-radius: 3px; }
+    .msg.bot { align-self: flex-start; background: #f1f5f9; border: 1px solid #e2e8f0; border-bottom-left-radius: 3px; }
+
+    .agent-input { padding: 10px 12px; border-top: 1px solid #e2e8f0; display: flex; gap: 8px; background: #f8fafc; }
+    .agent-input input { flex: 1; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 11px; font-size: 13px; }
+    .agent-input button { background: #0ea5e9; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+    .agent-input button:hover { opacity: .9; }
+
+    @media (max-width: 1080px) {
+      .agent-panel { width: 100%; }
+      .topbar { flex-direction: column; align-items: stretch; gap: 12px; padding: 12px 22px; height: auto; }
+      .topbar-left, .topbar-right { width: 100%; justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="logo">Power Pro</div>
+        <div>
+          <div class="title">FO Cashiering</div>
+          <div class="sub">Power Pro Hotel System &#8226; Guest Folio &amp; Payments</div>
+        </div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button class="nav" onclick="switchPage('cashiering', this)">Cashiering</button>
+      <button class="nav" onclick="switchPage('dashboard', this)">Dashboard</button>
+      <button class="nav" onclick="switchPage('frontdesk', this)">Front Desk</button>
+      <button class="ai-chat" id="aiChatBtn" title="Buka Asisten AI" onclick="toggleAgentPanel()">
+        <span class="ic">&#128172;</span> <span>AI Chat</span>
+      </button>
+      <button class="logout" onclick="logoutUser()">Keluar</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div id="kpis" class="kpis"></div>
+
+    <div class="card">
+      <strong>Pilih Booking untuk Buka Guest Folio</strong>
+      <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-top:10px">
+        <div style="min-width:280px;flex:1">
+          <select id="folioSelect" onchange="loadFolio()"></select>
+        </div>
+        <button class="sec" onclick="window.print()">Cetak Folio</button>
+      </div>
+    </div>
+
+    <div id="folioContent" class="card"></div>
+
+    <div class="card">
+      <strong>Post Extra Charge (FO Cashier)</strong>
+      <div class="form-grid" style="margin-top:10px">
+        <div>
+          <label>Kategori</label>
+          <select id="chCat">
+            <option value="breakfast">Breakfast</option>
+            <option value="extra_bed">Extra Bed</option>
+            <option value="laundry">Laundry</option>
+            <option value="minibar">Minibar</option>
+            <option value="late_checkout">Late Check-Out</option>
+            <option value="other">Lainnya</option>
+          </select>
+        </div>
+        <div><label>Qty</label><input id="chQty" type="number" min="1" value="1" /></div>
+        <div><label>Harga Satuan (Rp)</label><input id="chPrice" type="number" min="1000" value="100000" /></div>
+      </div>
+      <div style="margin-top:10px"><label>Deskripsi</label><input id="chDesc" placeholder="Breakfast Buffet" /></div>
+      <div class="btn-row"><button class="ok" onclick="postCharge()">Tambah Charge</button></div>
+    </div>
+
+    <div class="card">
+      <strong>Terima Pembayaran / Deposit (DP)</strong>
+      <div class="form-grid" style="margin-top:10px">
+        <div>
+          <label>Metode</label>
+          <select id="payMethod">
+            <option value="qris">QRIS</option>
+            <option value="transfer">Transfer Bank</option>
+            <option value="cash">Cash</option>
+            <option value="card">EDC / Card</option>
+          </select>
+        </div>
+        <div><label>Nominal (Rp)</label><input id="payAmount" type="number" min="1000" value="0" /></div>
+      </div>
+      <div style="margin-top:10px"><label>Catatan</label><input id="payNote" placeholder="DP / Pelunasan Check-Out" /></div>
+      <div class="btn-row"><button onclick="postPayment()">Catat Pembayaran</button></div>
+    </div>
+  </div>
+
+  <div class="agent-backdrop" id="agentBackdrop" onclick="toggleAgentPanel()"></div>
+  <aside class="agent-panel" id="agentPanel">
+    <div class="agent-head">
+      <div class="meta">
+        <strong>PowerFO AI Agent</strong>
+        <div class="sub">Terhubung via MCP (&#8594; hotel-mcp)</div>
+      </div>
+      <button class="agent-close" onclick="toggleAgentPanel(); return false;">&#215;</button>
+    </div>
+    <div class="agent-chips">
+      <button class="chip" onclick="usePrompt('Analisis tren occupancy untuk periode yang dipilih.')">Analisis Occ%</button>
+      <button class="chip" onclick="usePrompt('Apa itu Room Blocking?')">Glosarium</button>
+      <button class="chip" onclick="usePrompt('Tolong buat tiket bantuan it.')">Buat Tiket IT</button>
+    </div>
+    <div id="agentMsgs" class="agent-msgs">
+      <div class="msg bot">Halo! Saya asisten AI Power Pro Hotel. Ketik perintah apa saja atau pilih chip di atas.</div>
+    </div>
+    <div class="agent-input">
+      <input id="agentInput" placeholder="Contoh: buatkan reservation atas nama Rifaldi..." onkeydown="if(event.key==='Enter'){sendAgent()}" />
+      <button onclick="sendAgent()">Kirim</button>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const rp = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
+
+    async function logoutUser() {
+      try { await fetch("/api/logout", { method: "POST" }); } catch (e) {}
+      document.cookie = "session_id=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT;";
+      location.href = "/login";
+    }
+
+    function toast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = isErr ? "toast err" : "toast";
+      el.style.display = "block";
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => { el.style.display = "none"; }, 4200);
+    }
+
+    async function api(url, payload) {
+      const opts = payload
+        ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload) }
+        : { method: "GET" };
+      const res = await fetch(url, opts);
+      if (res.status === 401) { toast("Sesi habis, silakan login lagi.", true); location.href = "/login"; throw new Error("not_authenticated"); }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Permintaan gagal");
+      return data;
+    }
+
+    const aiChatBtn = document.getElementById("aiChatBtn");
+    const agentPanel = document.getElementById("agentPanel");
+    const agentBackdrop = document.getElementById("agentBackdrop");
+
+    function toggleAgentPanel() {
+      const open = !agentPanel.classList.contains("open");
+      agentPanel.classList.toggle("open");
+      agentBackdrop.classList.toggle("open");
+      aiChatBtn.classList.toggle("open", open);
+    }
+
+    function switchPage(page, btn) {
+      document.querySelectorAll(".nav").forEach(n => n.classList.remove("active"));
+      btn.classList.add("active");
+      if (page === "dashboard") location.href = "/dashboard";
+      if (page === "frontdesk") location.href = "/frontdesk";
+    }
+
+    async function loadAll() {
+      try {
+        const st = await api("/api/powerfo");
+        renderKPIs(st);
+        renderFolioSelect(st.bookings);
+      } catch (e) {
+        if (e.message !== "not_authenticated") toast(e.message, true);
+      }
+    }
+
+    function renderKPIs(s) {
+      const m = s.summary_metrics;
+      document.getElementById("kpis").innerHTML = `
+        <div class="kpi"><div class="sub">Occupancy Hari Ini</div><div class="kpi-val">${m.occupied_rooms}/${m.total_rooms} (${m.occupancy_pct}%)</div></div>
+        <div class="kpi"><div class="sub">Est. ADR</div><div class="kpi-val">${rp(m.adr)}</div></div>
+        <div class="kpi"><div class="sub">Est. RevPAR</div><div class="kpi-val">${rp(m.revpar)}</div></div>
+        <div class="kpi"><div class="sub">Arrivals / Departures</div><div class="kpi-val" style="color:#059669">${m.arrivals} In / ${m.departures} Out</div></div>
+      `;
+    }
+
+    function renderFolioSelect(bookings) {
+      const sel = document.getElementById("folioSelect");
+      sel.innerHTML = bookings.length
+        ? bookings.map(b => `<option value="${b.booking_code}">${b.booking_code} &#8212; ${b.guest_name} (Kamar ${b.room_number}, ${b.status})</option>`).join("")
+        : `<option value="">Belum ada booking</option>`;
+    }
+
+    async function loadFolio() {
+      const code = document.getElementById("folioSelect").value;
+      if (!code) {
+        document.getElementById("folioContent").innerHTML = `<div class="card sub">Belum ada booking untuk dibuka folio-nya.</div>`;
+        return;
+      }
+      try {
+        const inv = await api("/api/invoice/" + encodeURIComponent(code));
+        renderFolio(inv);
+      } catch (e) { toast(e.message, true); }
+    }
+
+    function renderFolio(inv) {
+      const chargesRows = inv.charges.length
+        ? inv.charges.map(c => `<tr><td>${c.category}</td><td>${c.description}</td><td>${c.quantity}</td><td>${rp(c.subtotal)}</td></tr>`).join("")
+        : `<tr><td colspan="4" class="sub">Belum ada extra charge.</td></tr>`;
+      const payRows = inv.payments.length
+        ? inv.payments.map(p => `<tr><td>${p.method.toUpperCase()}</td><td>${rp(p.amount)}</td><td>${p.note || "-"}<td class="sub">${p.paid_at.slice(0,16)}</td></tr>`).join("")
+        : `<tr><td colspan="4" class="sub">Belum ada pembayaran.</td></tr>`;
+
+      document.getElementById("folioContent").innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <strong>Guest Folio &#8212; ${inv.booking_code}</strong>
+          <span class="badge ${inv.payment_status}">${inv.payment_status}</span>
+        </div>
+        <div class="sub" style="margin:6px 0 12px">${inv.guest_name} &#8226; Kamar ${inv.room_number} (${inv.room_type}) &#8226; ${inv.check_in} s/d ${inv.check_out} (${inv.nights} malam)</div>
+        <table>
+          <tr><td>Subtotal Kamar</td><td style="text-align:right"><strong>${rp(inv.room_subtotal)}</strong></td></tr>
+          <tr><td>Subtotal Extra Charges</td><td style="text-align:right">${rp(inv.charges_subtotal)}</td></tr>
+          <tr><td>PPN (${Math.round(inv.tax_rate * 100)}%)</td><td style="text-align:right">${rp(inv.tax_amount)}</td></tr>
+          <tr><td><strong>Grand Total</strong></td><td style="text-align:right"><strong style="color:#0ea5e9">${rp(inv.grand_total)}</strong></td></tr>
+          <tr><td>Sudah Dibayar</td><td style="text-align:right;color:#059669">${rp(inv.paid_total)}</td></tr>
+          <tr><td><strong>Sisa Tagihan</strong></td><td style="text-align:right"><strong style="color:#78350f">${rp(inv.balance_due)}</strong></td></tr>
+        </table>
+        <h4 style="margin:14px 0 6px">Extra Charges</h4>
+        <table><thead><tr><th>Kategori</th><th>Deskripsi</th><th>Qty</th><th>Subtotal</th></tr></thead><tbody>${chargesRows}</tbody></table>
+        <h4 style="margin:14px 0 6px">Riwayat Pembayaran</h4>
+        <table><thead><tr><th>Metode</th><th>Nominal</th><th>Catatan</th><th>Waktu</th></tr></thead><tbody>${payRows}</tbody></table>
+      `;
+    }
+
+    async function postCharge() {
+      const code = document.getElementById("folioSelect").value;
+      if (!code) return toast("Pilih booking terlebih dahulu.", true);
+      try {
+        await api("/api/charges", {
+          booking_code: code,
+          category: document.getElementById("chCat").value,
+          description: document.getElementById("chDesc").value,
+          quantity: Number(document.getElementById("chQty").value || 1),
+          unit_price: Number(document.getElementById("chPrice").value || 0),
+        });
+        toast("Extra charge ditambahkan ke " + code);
+        document.getElementById("chDesc").value = "";
+        await loadFolio();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function postPayment() {
+      const code = document.getElementById("folioSelect").value;
+      if (!code) return toast("Pilih booking terlebih dahulu.", true);
+      try {
+        await api("/api/payments", {
+          booking_code: code,
+          method: document.getElementById("payMethod").value,
+          amount: Number(document.getElementById("payAmount").value || 0),
+          note: document.getElementById("payNote").value,
+        });
+        toast("Pembayaran dicatat untuk " + code);
+        document.getElementById("payAmount").value = "";
+        document.getElementById("payNote").value = "";
+        await loadFolio();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    // ---------- AI chat ----------
+    function esc(s) { return String(s || "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+    function fmtBot(txt) { return esc(txt).replace(/\\*\\*(.+?)\\*\\*/g, "<strong>$1</strong>").replace(/`(.+?)`/g, "<code>$1</code>"); }
+    function appendAgentMsg(role, text, trace = []) {
+      const box = document.getElementById("agentMsgs");
+      const div = document.createElement("div");
+      div.className = "msg " + (role === "user" ? "user" : "bot");
+      let html = role === "user" ? esc(text) : fmtBot(text);
+      if (trace && trace.length) {
+        html += `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">` + trace.map(t => `<span style="background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:10.5px;padding:2px 7px;border-radius:6px;font-family:monospace">MCP: ${esc(t.tool)}</span>`).join("") + `</div>`;
+      }
+      div.innerHTML = html;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+    function usePrompt(txt) { document.getElementById("agentInput").value = txt; sendAgent(); }
+    async function sendAgent() {
+      const inp = document.getElementById("agentInput");
+      const text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      appendAgentMsg("user", text);
+      try {
+        const res = await api("/api/agent", { message: text, session_context: {} });
+        appendAgentMsg("bot", res.reply, res.trace || []);
+      } catch (e) {
+        appendAgentMsg("bot", "Error: " + e.message);
+        toast(e.message, true);
+      }
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>"""
+
 DASHBOARD_HTML = r"""<!doctype html>
 <html lang="id">
 <head>
@@ -1464,6 +1895,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
     async def frontdesk_page(_request: Request) -> HTMLResponse:
         return HTMLResponse(FRONTDESK_HTML)
 
+    async def cashiering_page(_request: Request) -> HTMLResponse:
+        return HTMLResponse(CASHIERING_HTML)
+
     async def login_page(_request: Request) -> HTMLResponse:
         return HTMLResponse(LOGIN_HTML)
 
@@ -1927,6 +2361,7 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             Route("/", homepage, methods=["GET"]),
             Route("/dashboard", dashboard_page, methods=["GET"]),
             Route("/frontdesk", frontdesk_page, methods=["GET"]),
+            Route("/cashiering", cashiering_page, methods=["GET"]),
             Route("/login", login_page, methods=["GET"]),
             Route("/api/login", api_login, methods=["POST"]),
             Route("/api/logout", api_logout, methods=["POST"]),
