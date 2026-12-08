@@ -33,50 +33,19 @@ rem Tentukan folder project
 set PROJECT_DIR=%~dp0
 cd /d "%PROJECT_DIR%"
 
-rem Cek apakah venv sudah ada
-if exist ".venv\python.exe" goto venv_exists
-goto create_venv
-
-:create_venv
-echo.
-echo [INFO] Membuat virtual environment (.venv) ...
-%PY% -m venv .venv
-if errorlevel 1 goto venv_error
-goto venv_ready
-
-:venv_error
-echo [ERROR] Gagal membuat .venv
-pause
-exit /b 1
-
-:venv_exists
-echo [INFO] Virtual environment (.venv) sudah ada.
-
-:venv_ready
-
-rem Aktifkan venv
-call .venv\Scripts\activate.bat
-if errorlevel 1 goto activate_error
-goto install_deps
-
-:activate_error
-echo [ERROR] Gagal mengaktifkan .venv\Scripts\activate.bat
-pause
-exit /b 1
-
-:install_deps
-echo.
 echo [INFO] Install / update dependencies ...
-pip install --upgrade pip >nul 2>&1
-pip install starlette uvicorn "mcp>=2.0.0" pydantic pytest >nul 2>&1
+%PY% -m pip install --upgrade pip >nul 2>&1
+%PY% -m pip install starlette uvicorn "mcp>=2.0.0" pydantic >nul 2>&1
+if errorlevel 1 goto pip_error
 
 rem Install package secara editable
-pip install --no-deps -e . >nul 2>&1
-
-rem Set PYTHONPATH ke src
-set PYTHONPATH=%PROJECT_DIR%src;%PYTHONPATH%
+%PY% -m pip install --no-deps -e . >nul 2>&1
+if errorlevel 1 goto pip_error
 
 goto run_server
+
+:pip_error
+echo [WARNING] Beberapa dependency mungkin gagal terinstall, coba lanjutkan anyway.
 
 :run_server
 echo.
@@ -90,6 +59,6 @@ echo    Password: pps88
 echo ================================================================
 echo.
 
-python -m uvicorn hotel_mcp.web:create_web_app --factory --host 0.0.0.0 --port 8850
+%PY% -m uvicorn hotel_mcp.web:create_web_app --factory --host 0.0.0.0 --port 8850
 
 pause
