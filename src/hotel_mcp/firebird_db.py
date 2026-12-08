@@ -36,6 +36,32 @@ except Exception:  # pragma: no cover - depends on environment
 DEFAULT_GDB_PATH = Path.cwd() / "data" / "hotel.gdb"
 
 
+# ---------------------------------------------------------------------------
+# Helper: ubah nilai Firebird (termasuk bytes) menjadi JSON-serializable
+# ---------------------------------------------------------------------------
+
+
+def _json_safe(value: Any) -> Any:
+    """Ubah nilai dari Firebird agar bisa di-serialize ke JSON.
+
+    Firebird bisa mengembalikan `bytes` (misal BLOB, binary, atau tipe
+    biner lainnya). Ubah jadi string base64 agar aman untuk JSON.
+    """
+    if isinstance(value, bytes):
+        import base64
+
+        return base64.b64encode(value).decode("ascii")
+    if isinstance(value, memoryview):
+        return _json_safe(bytes(value))
+    if isinstance(value, bytearray):
+        return _json_safe(bytes(value))
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
 @dataclass
 class GdbColumn:
     """Informasi satu kolom dalam tabel Firebird."""
@@ -375,7 +401,7 @@ def query_gdb(
 
         columns = [desc[0] for desc in cur.description] if cur.description else []
         rows = cur.fetchall()
-        data = [dict(zip(columns, row)) for row in rows]
+        data = [{col: _json_safe(val) for col, val in zip(columns, row)} for row in rows]
 
         return {
             "ok": True,
