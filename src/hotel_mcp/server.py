@@ -49,6 +49,11 @@ from hotel_mcp.db import (
     RoomType,
 )
 
+from hotel_mcp.firebird_db import (
+    discover_gdb_schema,
+    query_gdb,
+)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -863,6 +868,89 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             requesting_user=requesting_user,
             confirm=confirm,
         )
+
+    # ==================================================================
+    # 3. TOOLS — Firebird GDB Database Discovery & Query
+    # ==================================================================
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Firebird GDB — Discover Schema",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def firebird_discover(
+        gdb_path: str,
+    ) -> dict[str, Any]:
+        """Pindai skema database Firebird (.gdb / .fb) dan menebak MCP tool apa saja yang dibutuhkan.
+
+        Membaca struktur tabel, kolom, tipe data, dan estimasi baris dari file GDB.
+        Hasil mencakup `discovered_tools` — daftar saran tool MCP yang bisa
+        dikembangkan ke hotel-mcp berdasarkan skema yang ditemukan.
+        """
+        return discover_gdb_schema(gdb_path)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Firebird GDB — Run SQL Query",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def firebird_query(
+        gdb_path: str,
+        sql: str,
+        params: str = "",
+    ) -> dict[str, Any]:
+        """Jalankan query SQL (hanya SELECT) terhadap file Firebird .gdb / .fb.
+
+        Parameter `params` opsional sebagai JSON array untuk parameter query.
+        Hanya diperbolehkan perintah SELECT untuk keamanan.
+        """
+        import json as _json
+
+        parsed_params = None
+        if params.strip():
+            try:
+                parsed_params = tuple(_json.loads(params))
+            except Exception:
+                return {
+                    "ok": False,
+                    "error": "Parameter `params` harus berupa JSON array (contoh: [\"101\", 2026-12-08]).",
+                }
+
+        return query_gdb(gdb_path, sql, parsed_params)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Firebird GDB — Infer MCP Tools",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def firebird_infer_tools(
+        gdb_path: str,
+    ) -> dict[str, Any]:
+        """Analisis skema GDB dan kembalikan hanya daftar saran MCP tool yang diperlukan.
+
+        Cocok digunakan untuk perencanaan pengembangan fitur baru ke hotel-mcp
+        berdasarkan struktur database Firebird yang ada.
+        """
+        result = discover_gdb_schema(gdb_path)
+        return {
+            "ok": result.get("ok", False),
+            "path": result.get("path"),
+            "error": result.get("error"),
+            "total_tables": result.get("total_tables", 0),
+            "total_columns": result.get("total_columns", 0),
+            "discovered_tools": result.get("discovered_tools", []),
+        }
 
     # ==================================================================
     # 2. RESOURCES — Read-only context via URIs

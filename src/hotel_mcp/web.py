@@ -31,6 +31,7 @@ from starlette.routing import Route
 
 from hotel_mcp.agent import run_agent_turn
 from hotel_mcp.db import HotelStorage, parse_iso_date
+from hotel_mcp.firebird_db import discover_gdb_schema, query_gdb
 
 # ---------------------------------------------------------------------------
 # Sesi / auth (sederhana, in-memory + cookie)
@@ -535,6 +536,7 @@ def _sidebar(active_id: str) -> str:
         ("xreport",     "&#128195;", "Xreport"),
         ("groupci",     "&#128733;", "Group CI"),
         ("groupres",    "&#128737;", "Group Reservation"),
+        ("firebird",    "&#128221;", "Firebird GDB"),
     ]
     lis = ""
     for cid, ic, label in items:
@@ -1914,6 +1916,126 @@ GROUPRESERVATION_HTML = r"""<!doctype html>
 </body>
 </html>"""
 
+# ===========================================================================
+# FIREBIRD_HTML
+# ===========================================================================
+FIREBIRD_HTML = r"""<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Firebird GDB — Power Pro Hotel System</title>
+""" + _SHARED_CSS + r"""
+</head>
+<body>
+""" + _sidebar("firebird") + r"""
+  <div class="main">
+""" + _topbar("Firebird GDB", "Database Firebird (.gdb / .fb) untuk hotel-mcp") + r"""
+    <div class="page-head"><div><div class="page-title">Firebird GDB</div><div class="page-sub">Mempelajari skema database Firebird untuk mengembangkan MCP</div></div></div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">1. Pilih File GDB</div></div>
+      <div class="form-grid">
+        <div><label>Path file .gdb / .fb</label><input id="fbPath" placeholder="./data/hotel.gdb" /></div>
+        <div style="align-self:end"><button class="btn ok" onclick="discoverGdb()">Pindai Skema</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">2. Hasil Pemindaian Skema</div></div>
+      <div id="fbResult" class="empty">Belum ada pemindaian.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">3. Jalankan SQL Query (SELECT only)</div></div>
+      <div class="form-grid">
+        <div><label>Query SQL</label><textarea id="fbSql" rows="4" placeholder="SELECT * FROM ROOM WHERE STATUS = 'VC'"></textarea></div>
+        <div style="align-self:end"><button class="btn ok" onclick="runGdbQuery()">Eksekusi</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">4. Hasil Query</div></div>
+      <div id="fbQueryResult" class="empty">Belum ada query.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">5. Saran MCP Tool dari Skema</div></div>
+      <div id="fbToolsResult" class="empty">Jalankan "Pindai Skema" dulu.</div>
+    </div>
+  </div>
+""" + _AI_PANEL + r"""
+  <script>
+""" + _SHARED_JS + r"""
+    async function discoverGdb() {
+      const path = document.getElementById("fbPath").value.trim();
+      if (!path) return toast("Masukkan path file GDB dulu.", true);
+      try {
+        const res = await api("/api/firebird/discover", { gdb_path: path });
+        if (!res.ok) {
+          document.getElementById("fbResult").innerHTML = `<div class="empty" style="color:#dc2626">Error: ${res.error}</div>`;
+          document.getElementById("fbToolsResult").innerHTML = `<div class="empty">${res.error || "Gagal memindai."}</div>`;
+          return;
+        }
+        const tables = res.tables || [];
+        let html = `<strong>Total tabel:</strong> ${res.total_tables} &#8226; <strong>Total kolom:</strong> ${res.total_columns}<br><br>`;
+        html += `<table><thead><tr><th>Tabel</th><th>Baris</th><th>Kolom</th></tr></thead><tbody>`;
+        tables.forEach(t => {
+          html += `<tr><td>${t.name}</td><td>${t.row_count ?? "-"}</td><td>${t.columns.length}</td></tr>`;
+        });
+        html += `</tbody></table>`;
+        document.getElementById("fbResult").innerHTML = html;
+
+        // Tools
+        const tools = res.discovered_tools || [];
+        let thtml = `<strong>Total saran tool:</strong> ${tools.length}<br><br>`;
+        thtml += `<table><thead><tr><th>Tabel</th><th>Label</th><th>Tool yang disarankan</th><th>Grup</th><th>Alasan</th></tr></thead><tbody>`;
+        tools.forEach(t => {
+          thtml += `<tr><td>${t.table}</td><td>${t.label}</td><td><code>${t.suggested_tool}</code></td><td>${t.tool_group}</td><td>${t.reason}</td></tr>`;
+        });
+        thtml += `</tbody></table>`;
+        document.getElementById("fbToolsResult").innerHTML = thtml;
+
+        toast("Skema GDB dipindai.");
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function runGdbQuery() {
+      const path = document.getElementById("fbPath").value.trim();
+      const sql = document.getElementById("fbSql").value.trim();
+      if (!path) return toast("Masukkan path file GDB dulu.", true);
+      if (!sql) return toast("Masukkan query SQL dulu.", true);
+      try {
+        const res = await api("/api/firebird/query", { gdb_path: path, sql: sql });
+        if (!res.ok) {
+          document.getElementById("fbQueryResult").innerHTML = `<div class="empty" style="color:#dc2626">Error: ${res.error}</div>`;
+          return;
+        }
+        const rows = res.data || [];
+        let html = `<strong>Baris:</strong> ${res.row_count} &#8226; <strong>Kolom:</strong> ${res.columns.join(", ")}<br><br>`;
+        if (rows.length) {
+          html += `<table><thead><tr>`;
+          res.columns.forEach(c => { html += `<th>${c}</th>`; });
+          html += `</tr></thead><tbody>`;
+          rows.forEach(r => {
+            html += `<tr>`;
+            res.columns.forEach(c => { html += `<td>${r[c] ?? "-"}</td>`; });
+            html += `</tr>`;
+          });
+          html += `</tbody></table>`;
+        } else {
+          html += `<div class="empty">Tidak ada data.</div>`;
+        }
+        document.getElementById("fbQueryResult").innerHTML = html;
+        toast("Query dieksekusi.");
+      } catch (e) { toast(e.message, true); }
+    }
+
+    highlightMenu("firebird");
+  </script>
+</body>
+</html>"""
+
 # Aplikasi Starlette
 # ---------------------------------------------------------------------------
 def create_web_app(db_path: str | Path | None = None) -> Starlette:
@@ -1984,6 +2106,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
 
     async def groupres_page(_request: Request) -> HTMLResponse:
         return HTMLResponse(GROUPRESERVATION_HTML)
+
+    async def firebird_page(_request: Request) -> HTMLResponse:
+        return HTMLResponse(FIREBIRD_HTML)
 
     async def login_page(_request: Request) -> HTMLResponse:
         return HTMLResponse(LOGIN_HTML)
@@ -2443,6 +2568,59 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
+    async def api_firebird_discover(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            gdb_path = body.get("gdb_path", "")
+            if not gdb_path:
+                return JSONResponse({"error": "gdb_path wajib diisi."}, status_code=400)
+            res = discover_gdb_schema(gdb_path)
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_firebird_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            gdb_path = body.get("gdb_path", "")
+            sql = body.get("sql", "")
+            params = body.get("params", None)
+            if not gdb_path:
+                return JSONResponse({"error": "gdb_path wajib diisi."}, status_code=400)
+            if not sql:
+                return JSONResponse({"error": "sql wajib diisi."}, status_code=400)
+            res = query_gdb(gdb_path, sql, tuple(params) if params else None)
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_firebird_infer_tools(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            gdb_path = body.get("gdb_path", "")
+            if not gdb_path:
+                return JSONResponse({"error": "gdb_path wajib diisi."}, status_code=400)
+            result = discover_gdb_schema(gdb_path)
+            return JSONResponse({
+                "ok": result.get("ok", False),
+                "path": result.get("path"),
+                "error": result.get("error"),
+                "total_tables": result.get("total_tables", 0),
+                "total_columns": result.get("total_columns", 0),
+                "discovered_tools": result.get("discovered_tools", []),
+            })
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
     return Starlette(
         routes=[
             Route("/", homepage, methods=["GET"]),
@@ -2467,6 +2645,7 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             Route("/xreport", xreport_page, methods=["GET"]),
             Route("/groupci", groupci_page, methods=["GET"]),
             Route("/groupres", groupres_page, methods=["GET"]),
+            Route("/firebird", firebird_page, methods=["GET"]),
             Route("/login", login_page, methods=["GET"]),
             Route("/api/login", api_login, methods=["POST"]),
             Route("/api/logout", api_logout, methods=["POST"]),
@@ -2495,6 +2674,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             Route("/api/erp/execute", api_erp_execute, methods=["POST"]),
             Route("/api/agent", api_agent, methods=["POST"]),
             Route("/api/action", api_action, methods=["POST"]),
+            Route("/api/firebird/discover", api_firebird_discover, methods=["POST"]),
+            Route("/api/firebird/query", api_firebird_query, methods=["POST"]),
+            Route("/api/firebird/infer-tools", api_firebird_infer_tools, methods=["POST"]),
         ],
         middleware=[Middleware(AuthMiddleware)],
     )
