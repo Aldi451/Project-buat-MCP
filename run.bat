@@ -55,12 +55,12 @@ echo [INFO] Virtual environment (.venv) sudah ada.
 :venv_ready
 
 rem Aktifkan venv
-call .venv\Scriptsctivate.bat
+call .venv\Scripts\activate.bat
 if errorlevel 1 goto activate_error
 goto install_deps
 
 :activate_error
-echo [ERROR] Gagal mengaktifkan .venv\Scriptsctivate.bat
+echo [ERROR] Gagal mengaktifkan .venv\Scripts\activate.bat
 pause
 exit /b 1
 
