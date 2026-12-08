@@ -1935,6 +1935,8 @@ FIREBIRD_HTML = r"""<!doctype html>
       <div class="card-head"><div class="card-title">1. Pilih File GDB</div></div>
       <div class="form-grid">
         <div><label>Path file .gdb / .fb</label><input id="fbPath" placeholder="./data/hotel.gdb" /></div>
+        <div><label>User (opsional)</label><input id="fbUser" placeholder="SYSDBA" /></div>
+        <div><label>Password (opsional)</label><input id="fbPassword" type="password" placeholder="masterkey" /></div>
         <div style="align-self:end"><button class="btn ok" onclick="discoverGdb()">Pindai Skema</button></div>
       </div>
     </div>
@@ -1969,7 +1971,9 @@ FIREBIRD_HTML = r"""<!doctype html>
       const path = document.getElementById("fbPath").value.trim();
       if (!path) return toast("Masukkan path file GDB dulu.", true);
       try {
-        const res = await api("/api/firebird/discover", { gdb_path: path });
+        const user = document.getElementById("fbUser").value.trim() || undefined;
+      const password = document.getElementById("fbPassword").value.trim() || undefined;
+      const res = await api("/api/firebird/discover", { gdb_path: path, user: user, password: password });
         if (!res.ok) {
           document.getElementById("fbResult").innerHTML = `<div class="empty" style="color:#dc2626">Error: ${res.error}</div>`;
           document.getElementById("fbToolsResult").innerHTML = `<div class="empty">${res.error || "Gagal memindai."}</div>`;
@@ -2004,7 +2008,9 @@ FIREBIRD_HTML = r"""<!doctype html>
       if (!path) return toast("Masukkan path file GDB dulu.", true);
       if (!sql) return toast("Masukkan query SQL dulu.", true);
       try {
-        const res = await api("/api/firebird/query", { gdb_path: path, sql: sql });
+        const user = document.getElementById("fbUser").value.trim() || undefined;
+      const password = document.getElementById("fbPassword").value.trim() || undefined;
+      const res = await api("/api/firebird/query", { gdb_path: path, sql: sql, user: user, password: password });
         if (!res.ok) {
           document.getElementById("fbQueryResult").innerHTML = `<div class="empty" style="color:#dc2626">Error: ${res.error}</div>`;
           return;
@@ -2573,9 +2579,11 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
         body = await request.json()
         try:
             gdb_path = body.get("gdb_path", "")
+            user = body.get("user", None)
+            password = body.get("password", None)
             if not gdb_path:
                 return JSONResponse({"error": "gdb_path wajib diisi."}, status_code=400)
-            res = discover_gdb_schema(gdb_path)
+            res = discover_gdb_schema(gdb_path, user=user, password=password)
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -2589,11 +2597,13 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             gdb_path = body.get("gdb_path", "")
             sql = body.get("sql", "")
             params = body.get("params", None)
+            user = body.get("user", None)
+            password = body.get("password", None)
             if not gdb_path:
                 return JSONResponse({"error": "gdb_path wajib diisi."}, status_code=400)
             if not sql:
                 return JSONResponse({"error": "sql wajib diisi."}, status_code=400)
-            res = query_gdb(gdb_path, sql, tuple(params) if params else None)
+            res = query_gdb(gdb_path, sql, tuple(params) if params else None, user=user, password=password)
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -2605,9 +2615,11 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
         body = await request.json()
         try:
             gdb_path = body.get("gdb_path", "")
+            user = body.get("user", None)
+            password = body.get("password", None)
             if not gdb_path:
                 return JSONResponse({"error": "gdb_path wajib diisi."}, status_code=400)
-            result = discover_gdb_schema(gdb_path)
+            result = discover_gdb_schema(gdb_path, user=user, password=password)
             return JSONResponse({
                 "ok": result.get("ok", False),
                 "path": result.get("path"),
