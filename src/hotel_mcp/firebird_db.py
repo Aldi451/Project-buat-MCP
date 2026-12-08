@@ -109,9 +109,16 @@ def _fb_json_type(code: int) -> str:
 class FirebirdStorage:
     """Koneksi dan operasi baca pada database Firebird (.gdb / .fb)."""
 
-    def __init__(self, gdb_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        gdb_path: str | Path | None = None,
+        user: str | None = None,
+        password: str | None = None,
+    ) -> None:
         self.gdb_path = Path(gdb_path or DEFAULT_GDB_PATH)
         self._dsn = str(self.gdb_path.resolve())
+        self._user = user
+        self._password = password
         self._conn = None
 
     # -- connection ---------------------------------------------------------
@@ -129,7 +136,13 @@ class FirebirdStorage:
             raise FileNotFoundError(f"File GDB tidak ditemukan: {self.gdb_path}")
         import fdb as _fdb
 
-        self._conn = _fdb.connect(dsn=self._dsn, charset="UTF-8")
+        connect_kwargs = {"dsn": self._dsn, "charset": "UTF-8"}
+        if self._user:
+            connect_kwargs["user"] = self._user
+        if self._password:
+            connect_kwargs["password"] = self._password
+
+        self._conn = _fdb.connect(**connect_kwargs)
 
     def close(self) -> None:
         if self._conn is not None:
@@ -344,10 +357,14 @@ def infer_mcp_tools_from_schema(tables: list[GdbTable]) -> list[dict[str, Any]]:
 
 
 def query_gdb(
-    gdb_path: str | Path, sql: str, params: tuple[Any, ...] | None = None
+    gdb_path: str | Path,
+    sql: str,
+    params: tuple[Any, ...] | None = None,
+    user: str | None = None,
+    password: str | None = None,
 ) -> dict[str, Any]:
     """Jalankan query SQL terhadap file GDB dan kembalikan hasil sebagai dict."""
-    storage = FirebirdStorage(gdb_path)
+    storage = FirebirdStorage(gdb_path, user=user, password=password)
     try:
         storage.connect()
         cur = storage._cursor()
@@ -373,9 +390,13 @@ def query_gdb(
         storage.close()
 
 
-def discover_gdb_schema(gdb_path: str | Path) -> dict[str, Any]:
+def discover_gdb_schema(
+    gdb_path: str | Path,
+    user: str | None = None,
+    password: str | None = None,
+) -> dict[str, Any]:
     """Fungsi turunan: pindai skema GDB dan kembalikan dict (untuk API/MCP)."""
-    storage = FirebirdStorage(gdb_path)
+    storage = FirebirdStorage(gdb_path, user=user, password=password)
     try:
         schema = storage.discover_schema()
         return {
