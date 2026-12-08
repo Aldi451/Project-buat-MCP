@@ -427,7 +427,6 @@ _SHARED_CSS = r"""
 
 # --- helper JS shared (api, toast, logout, agent chat) -----------------------
 _SHARED_JS = r"""
-  <script>
     const rp = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
     const MENU_LINKS = document.querySelectorAll(".menu-item");
 
@@ -509,7 +508,6 @@ _SHARED_JS = r"""
         toast(e.message, true);
       }
     }
-  </script>
 """
 
 # --- sidebar menu (dikustom active per halaman) -------------------------------
