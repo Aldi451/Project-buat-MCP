@@ -1675,6 +1675,195 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
+    async def api_fo_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.fo_operations_query(
+                query_type=body.get("query_type", ""),
+                query=body.get("query", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_hk_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.hk_operations_query(
+                query_type=body.get("query_type", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_ar_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.ar_query(
+                query_type=body.get("query_type", ""),
+                company=body.get("company", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_ap_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.ap_query(
+                query_type=body.get("query_type", ""),
+                supplier=body.get("supplier", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_gl_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.gl_finance_query(
+                query_type=body.get("query_type", ""),
+                voucher_no=body.get("voucher_no", ""),
+                account_code=body.get("account_code", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_pos_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.pos_query(
+                query_type=body.get("query_type", ""),
+                bill_no=body.get("bill_no", ""),
+                outlet=body.get("outlet", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_inventory_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.inventory_query(
+                query_type=body.get("query_type", ""),
+                item_name=body.get("item_name", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_engineering_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.engineering_query(
+                query_type=body.get("query_type", ""),
+                room_number=body.get("room_number", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_it_query(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.it_admin_query(
+                query_type=body.get("query_type", ""),
+                folio_number=body.get("folio_number", ""),
+                username=body.get("username", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_glossary(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            from hotel_mcp.dataset_loader import lookup_glossary_terms
+            res = lookup_glossary_terms(query=body.get("query", ""))
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_troubleshoot(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.troubleshoot_issue(
+                scenario=body.get("scenario", ""),
+                target_id=body.get("target_id", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_analyze(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.analyze_hotel_metrics(
+                metric=body.get("metric", ""),
+                start_date=body.get("start_date", ""),
+                end_date=body.get("end_date", ""),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_erp_execute(request: Request) -> JSONResponse:
+        err = _require_user(request)
+        if err:
+            return err
+        body = await request.json()
+        try:
+            res = storage.execute_erp_action(
+                action_type=body.get("action_type", ""),
+                entity_reference=body.get("entity_reference", ""),
+                details=body.get("details", ""),
+                amount=int(body.get("amount", 0)),
+                quantity=int(body.get("quantity", 1)),
+                priority=body.get("priority", "medium"),
+                requesting_user=body.get("requesting_user", "frontdesk"),
+                confirm=bool(body.get("confirm", False)),
+            )
+            return JSONResponse(res)
+        except Exception as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
     async def api_agent(request: Request) -> JSONResponse:
         err = _require_user(request)
         if err:
@@ -1751,6 +1940,19 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             Route("/api/requests/status", api_request_status, methods=["POST"]),
             Route("/api/guests", api_guests, methods=["GET", "POST"]),
             Route("/api/night-audit", api_night_audit, methods=["POST"]),
+            Route("/api/fo/query", api_fo_query, methods=["POST"]),
+            Route("/api/hk/query", api_hk_query, methods=["POST"]),
+            Route("/api/ar/query", api_ar_query, methods=["POST"]),
+            Route("/api/ap/query", api_ap_query, methods=["POST"]),
+            Route("/api/gl/query", api_gl_query, methods=["POST"]),
+            Route("/api/pos/query", api_pos_query, methods=["POST"]),
+            Route("/api/inventory/query", api_inventory_query, methods=["POST"]),
+            Route("/api/engineering/query", api_engineering_query, methods=["POST"]),
+            Route("/api/it/query", api_it_query, methods=["POST"]),
+            Route("/api/glossary", api_glossary, methods=["POST"]),
+            Route("/api/troubleshoot", api_troubleshoot, methods=["POST"]),
+            Route("/api/analyze", api_analyze, methods=["POST"]),
+            Route("/api/erp/execute", api_erp_execute, methods=["POST"]),
             Route("/api/agent", api_agent, methods=["POST"]),
             Route("/api/action", api_action, methods=["POST"]),
         ],
