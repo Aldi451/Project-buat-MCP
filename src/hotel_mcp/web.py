@@ -242,29 +242,24 @@ LOGIN_HTML = r"""<!doctype html>
 # ---------------------------------------------------------------------------
 # HTML — Dashboard (diproyeksi setelah login)
 # ---------------------------------------------------------------------------
-DASHBOARD_HTML = r"""<!doctype html>
+# ---------------------------------------------------------------------------
+# HTML — Halaman Front Desk (diproyeksi setelah login)
+# ---------------------------------------------------------------------------
+FRONTDESK_HTML = r"""<!doctype html>
 <html lang="id">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PowerFO — Hotel Front Office PMS</title>
+  <title>Front Desk — Power Pro Hotel System</title>
   <style>
-    :root {
-      --bg: #080d1a; --surface: #0f172a; --card: #111827; --border: #233046;
-      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
-      --green: #34d399; --amber: #fbbf24; --red: #f87171; --orange: #fb923c; --purple: #a78bfa;
-      --topbar-h: 56px;
-    }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; }
+    html, body { margin: 0; background: #f8fafc; color: #111827; overflow-x: hidden; }
 
-    /* ========== TOPBAR ========== */
     .topbar {
       position: sticky; top: 0; z-index: 60;
-      background: #0f172a; border-bottom: 1px solid var(--border);
-      height: var(--topbar-h);
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0 22px; flex-wrap: wrap; gap: 10px; backdrop-filter: blur(6px);
+      background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      height: 56px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 22px; flex-wrap: wrap; gap: 10px;
     }
     .topbar-left { display: flex; align-items: center; gap: 12px; }
     .brand { display: flex; align-items: center; gap: 11px; }
@@ -273,46 +268,35 @@ DASHBOARD_HTML = r"""<!doctype html>
       font-weight: 800; padding: 6px 11px; border-radius: 8px; font-size: 14px; letter-spacing: .4px;
     }
     .title { font-weight: 700; font-size: 16px; }
-    .sub { color: var(--muted); font-size: 12px; }
-
-    .topbar-center { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-    .bdate-pill {
-      background: #172554; border: 1px solid #1d4ed8; color: #93c5fd;
-      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 700;
-    }
+    .sub { color: #6b7280; font-size: 12px; }
 
     .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .user-badge {
-      background: #1e293b; border: 1px solid #334155; color: var(--text);
-      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
-      display: flex; align-items: center; gap: 7px;
+    button.nav {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px;
     }
-    .user-badge .dot { width: 7px; height: 7px; background: #22c55e; border-radius: 50%; }
-
+    button.nav.active { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.nav:hover { background: #e2e8f0; }
     button.ai-chat {
-      background: #111827; border: 1px solid #334155; color: var(--text);
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
       border-radius: 10px; padding: 8px 11px; cursor: pointer; font-weight: 700;
       font-size: 12.5px; display: flex; align-items: center; gap: 8px;
     }
-    button.ai-chat:hover { border-color: var(--accent); color: var(--accent); background: #0f172a; }
-    button.ai-chat.open { border-color: var(--accent); color: var(--accent); background: #0f172a; }
+    button.ai-chat.open { border-color: #0ea5e9; color: #0ea5e9; background: #dbeafe; }
     button.ai-chat .ic {
-      width: 20px; height: 20px; border-radius: 6px; background: #0f172a;
-      border: 1px solid #334155; display: grid; place-items: center; font-size: 15px;
+      width: 20px; height: 20px; border-radius: 6px; background: #f1f5f9;
+      border: 1px solid #cbd5e1; display: grid; place-items: center; font-size: 15px;
     }
-    button.ai-chat.open .ic { background: #2563eb; border-color: #2563eb; color: #fff; }
-
+    button.ai-chat.open .ic { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
     button.logout {
-      background: #1e293b; border: 1px solid #334155; color: var(--text);
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
       border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 12.5px;
     }
-    button.logout:hover { background: #334155; }
+    button.logout:hover { background: #e2e8f0; }
 
-    /* ========== LAYOUT ========== */
-    .wrap { max-width: 1600px; margin: 0 auto; padding: 16px 22px 40px; }
+    .wrap { max-width: 1400px; margin: 0 auto; padding: 16px 22px 40px; }
     .main-layout { display: grid; grid-template-columns: 1fr; gap: 0; position: relative; }
 
-    /* AI chat panel (slide dari kanan) */
     .agent-backdrop {
       display: none; position: fixed; inset: 0;
       background: rgba(2, 6, 23, 0.5); backdrop-filter: blur(3px);
@@ -320,141 +304,119 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
     .agent-backdrop.open { display: block; }
     .agent-panel {
-      position: fixed; top: var(--topbar-h); right: 0;
-      width: 430px; height: calc(100vh - var(--topbar-h));
-      background: #0f172a; border-left: 1px solid var(--border);
-      box-shadow: -12px 0 35px rgba(0,0,0,.4);
+      position: fixed; top: 56px; right: 0;
+      width: 430px; height: calc(100vh - 56px);
+      background: #ffffff; border-left: 1px solid #e2e8f0;
+      box-shadow: -12px 0 35px rgba(0,0,0,.15);
       display: flex; flex-direction: column; z-index: 60;
       transform: translateX(100%); transition: transform .28s ease;
     }
     .agent-panel.open { transform: translateX(0); }
 
     .agent-head {
-      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      padding: 10px 14px; border-bottom: 1px solid #e2e8f0;
       display: flex; justify-content: space-between; align-items: center;
-      background: #0b1020;
+      background: #f8fafc;
     }
     .agent-head .meta strong { font-size: 14px; display: block; }
-    .agent-head .meta .sub { font-size: 11px; color: var(--muted); }
-    .agent-close { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 17px; padding: 4px; line-height: 1; }
-    .agent-close:hover { color: var(--text); }
+    .agent-head .meta .sub { font-size: 11px; color: #6b7280; }
+    .agent-close { background: transparent; border: 0; color: #6b7280; cursor: pointer; font-size: 17px; padding: 4px; line-height: 1; }
+    .agent-close:hover { color: #111827; }
 
-    .agent-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: #0b1020; }
+    .agent-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
     .chip {
-      background: #172554; color: #bfdbfe; border: 1px solid #1e40af;
+      background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd;
       border-radius: 999px; padding: 4px 9px; font-size: 11px; cursor: pointer; font-weight: 600;
     }
-    .chip:hover { background: #1e3a8a; }
+    .chip:hover { background: #bfdbfe; }
 
     .agent-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
     .msg { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; max-width: 97%; white-space: pre-wrap; }
-    .msg.user { align-self: flex-end; background: #1d4ed8; color: #fff; border-bottom-right-radius: 3px; }
-    .msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
+    .msg.user { align-self: flex-end; background: #0ea5e9; color: #fff; border-bottom-right-radius: 3px; }
+    .msg.bot { align-self: flex-start; background: #f1f5f9; border: 1px solid #e2e8f0; border-bottom-left-radius: 3px; }
     .trace-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-    .trace-pill { background: #09152b; border: 1px solid #1e3a8a; color: #7dd3fc; font-size: 10.5px; padding: 2px 7px; border-radius: 6px; font-family: monospace; }
-    .confirm-box { margin-top: 8px; background: #0a192f; border: 1px solid #0ea5e9; border-radius: 9px; padding: 10px; }
-    .agent-input { padding: 10px 12px; border-top: 1px solid var(--border); display: flex; gap: 8px; background: #0b1020; }
-    .agent-input input { flex: 1; background: #090e1a; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; font-size: 13px; }
-    .agent-input button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+    .trace-pill { background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 10.5px; padding: 2px 7px; border-radius: 6px; font-family: monospace; }
+    .confirm-box { margin-top: 8px; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 9px; padding: 10px; }
+    .agent-input { padding: 10px 12px; border-top: 1px solid #e2e8f0; display: flex; gap: 8px; background: #f8fafc; }
+    .agent-input input { flex: 1; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 11px; font-size: 13px; }
+    .agent-input button { background: #0ea5e9; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
     .agent-input button:hover { opacity: .9; }
 
-    /* ========== KPI / CARDS / TABS ========== */
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
-    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; }
-    .kpi-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: var(--accent); }
+    .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 11px 14px; }
+    .kpi-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: #0ea5e9; }
 
-    .rack-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 16px; }
     .tab {
-      background: var(--surface); color: var(--muted); border: 1px solid var(--border);
+      background: #fff; color: #6b7280; border: 1px solid #e2e8f0;
       border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 600; font-size: 13px;
     }
-    .tab.active { background: #1d4ed8; color: #fff; border-color: #2563eb; }
+    .tab.active { background: #0ea5e9; color: #fff; border-color: #0ea5e9; }
     .panel { display: none; }
     .panel.active { display: block; }
 
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; margin-bottom: 14px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 11px; padding: 14px 16px; margin-bottom: 14px; }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
-
-    .rooms-rack { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
-    .room-card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
-      border-left: 4px solid var(--border);
-    }
-    .room-card.VC { border-left-color: var(--green); }
-    .room-card.VD { border-left-color: var(--amber); }
-    .room-card.OC { border-left-color: var(--accent); }
-    .room-card.OD { border-left-color: var(--orange); }
-    .room-card.OO { border-left-color: var(--red); }
     .badge {
       display: inline-block; padding: 2px 8px; border-radius: 999px;
       font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px;
     }
-    .VC, .clean, .checked_in, .done, .paid { background: #064e3b; color: var(--green); }
-    .VD, .dirty, .partial, .in_progress { background: #78350f; color: var(--amber); }
-    .OC, .confirmed, .open { background: #0c4a6e; color: var(--accent); }
-    .OD { background: #7c2d12; color: var(--orange); }
-    .OO, .maintenance, .cancelled, .no_show, .unpaid, .high { background: #7f1d1d; color: var(--red); }
-    .checked_out, .regular { background: #1e293b; color: var(--muted); }
-    .silver { background: #334155; color: #e2e8f0; }
-    .gold { background: #713f12; color: #fde047; }
+    .VC, .clean { background: #064e3b; color: #34d399; }
+    .VD, .dirty { background: #78350f; color: #fbbf24; }
+    .OC, .confirmed { background: #0c4a6e; color: #38bdf8; }
+    .OD { background: #7c2d12; color: #fb923c; }
+    .OO, .maintenance, .no_show { background: #7f1d1d; color: #f87171; }
 
     button {
-      background: #1d4ed8; color: #fff; border: 0; border-radius: 7px;
+      background: #0ea5e9; color: #fff; border: 0; border-radius: 7px;
       padding: 6px 11px; cursor: pointer; font-weight: 600; font-size: 12px;
     }
     button:hover { opacity: .9; }
     button.ok { background: #059669; }
     button.warn { background: #b45309; }
     button.danger { background: #b91c1c; }
-    button.sec { background: #1e293b; border: 1px solid var(--border); color: var(--text); }
+    button.sec { background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827; }
     button.sm { padding: 4px 8px; font-size: 11.5px; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+    label { display: block; font-size: 11.5px; color: #6b7280; margin-bottom: 4px; font-weight: 600; }
     input, select, textarea {
-      width: 100%; background: #090e1a; color: var(--text); border: 1px solid var(--border);
+      width: 100%; background: #fff; color: #111827; border: 1px solid #cbd5e1;
       border-radius: 7px; padding: 7px 10px; font-size: 13px;
     }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
     table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; }
-    .tape-table th, .tape-table td { border: 1px solid var(--border); text-align: center; padding: 6px 4px; font-size: 11.5px; }
-    .tape-booked { background: #1e3a8a; color: #dbeafe; font-weight: 600; border-radius: 4px; padding: 3px 4px; }
-    .tape-in { background: #065f46; color: #d1fae5; font-weight: 600; border-radius: 4px; padding: 3px 4px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    th { color: #6b7280; font-weight: 600; font-size: 11.5px; text-transform: uppercase; }
     .toast {
       position: fixed; right: 18px; bottom: 18px; max-width: 420px; z-index: 99;
-      background: #1e293b; border: 1px solid var(--accent); color: #f8fafc;
-      padding: 11px 15px; border-radius: 10px; font-size: 13px; display: none; box-shadow: 0 10px 25px rgba(0,0,0,.45);
+      background: #1e293b; border: 1px solid #0ea5e9; color: #f8fafc;
+      padding: 11px 15px; border-radius: 10px; font-size: 13px; display: none; box-shadow: 0 10px 25px rgba(0,0,0,.15);
     }
-    .toast.err { border-color: var(--red); background: #450a0a; }
+    .toast.err { border-color: #ef4444; background: #fee2e2; color: #991b1b; }
+
     @media (max-width: 1080px) {
       .agent-panel { width: 100%; }
       .topbar { flex-direction: column; align-items: stretch; gap: 12px; padding: 12px 22px; height: auto; }
-      .topbar-left, .topbar-center, .topbar-right { width: 100%; justify-content: center; }
+      .topbar-left, .topbar-right { width: 100%; justify-content: center; }
     }
-    @media print { .topbar .btn-row, .tabs, .no-print, .agent-panel, .agent-backdrop { display: none !important; } }
   </style>
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-left">
       <div class="brand">
-        <div class="logo">PowerFO</div>
+        <div class="logo">Power Pro</div>
         <div>
-          <div class="title">Hotel Front Office PMS — Web &amp; MCP Unified</div>
-          <div class="sub">Sinkron real-time dengan <code>hotel-mcp</code> (Antigravity CLI / Claude) via SQLite</div>
+          <div class="title">Hotel Front Desk</div>
+          <div class="sub">Power Pro Hotel System &#8226; MCP Unified</div>
         </div>
       </div>
     </div>
-    <div class="topbar-center">
-      <div id="bdatePill" class="bdate-pill">Business Date: -</div>
-      <button class="sec" onclick="loadAll()">Refresh Data</button>
-    </div>
     <div class="topbar-right">
-      <div class="user-badge"><span class="dot"></span> <span>ADMIN</span></div>
-      <button class="ai-chat" id="aiChatBtn" title="Buka Asisten AI (kolom komentar)" onclick="toggleAgentPanel()">
-        <span class="ic">💬</span> <span>AI Chat</span>
+      <button class="nav" onclick="switchPage('dashboard', this)">Dashboard</button>
+      <button class="nav active" onclick="switchPage('frontdesk', this)">Front Desk</button>
+      <button class="ai-chat" id="aiChatBtn" title="Buka Asisten AI" onclick="toggleAgentPanel()">
+        <span class="ic">&#128172;</span> <span>AI Chat</span>
       </button>
       <button class="logout" onclick="logoutUser()">Keluar</button>
     </div>
@@ -462,224 +424,63 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   <div class="wrap">
     <div id="kpis" class="kpis"></div>
-    <div id="rackLegend" class="rack-legend"></div>
 
     <div class="main-layout">
       <div>
-        <div class="tabs">
-          <button class="tab active" data-tab="rack" onclick="switchTab('rack', this)">1. Room Rack &amp; Density</button>
-          <button class="tab" data-tab="reservations" onclick="switchTab('reservations', this)">2. Reservations &amp; Walk-In</button>
-          <button class="tab" data-tab="folio" onclick="switchTab('folio', this)">3. FO Cashier / Guest Folio</button>
-          <button class="tab" data-tab="runner" onclick="switchTab('runner', this)">4. Housekeeping &amp; Runner</button>
-          <button class="tab" data-tab="crm" onclick="switchTab('crm', this)">5. Guest CRM</button>
-          <button class="tab" data-tab="nightaudit" onclick="switchTab('nightaudit', this)">6. Night Audit (End of Day)</button>
-        </div>
-
-        <!-- TAB 1: ROOM RACK & VISUAL DENSITY CHART -->
-        <div id="tab-rack" class="panel active">
-          <div id="roomsRack" class="rooms-rack"></div>
+        <div id="tab-dashboard" class="panel">
           <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-              <strong>Visual Room Density Chart (7 Hari ke Depan)</strong>
-              <span class="sub">Klik kamar kosong di atas untuk Walk-In cepat</span>
-            </div>
-            <div style="overflow-x:auto">
-              <table class="tape-table" id="densityChart"></table>
-            </div>
+            <strong>Halaman Dashboard</strong>
+            <div class="sub" style="margin-top:6px">Klik tab "Dashboard" di atas untuk melihat ringkasan operasional hotel.</div>
           </div>
         </div>
-
-        <!-- TAB 2: RESERVATIONS & WALK-IN -->
-        <div id="tab-reservations" class="panel">
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-              <strong>Form Reservasi Baru / Walk-In Registration</strong>
-              <span class="sub">Otomatis hitung surcharge weekend (+20% Jum/Sab) &amp; cegah double-booking</span>
-            </div>
-            <div class="form-grid">
-              <div><label>Nama Tamu</label><input id="bkName" placeholder="Budi Santoso" /></div>
-              <div><label>No. HP / WA</label><input id="bkPhone" placeholder="08123456789" /></div>
-              <div><label>Kamar</label><select id="bkRoom"></select></div>
-              <div><label>Check-In</label><input id="bkIn" type="date" /></div>
-              <div><label>Check-Out</label><input id="bkOut" type="date" /></div>
-              <div><label>Tamu</label><input id="bkGuests" type="number" min="1" value="1" /></div>
-              <div>
-                <label>Sumber</label>
-                <select id="bkSource">
-                  <option value="walk_in">Walk-In</option>
-                  <option value="direct" selected>Direct / Phone</option>
-                  <option value="ota">OTA (Booking/Traveloka)</option>
-                  <option value="corporate">Corporate</option>
-                </select>
-              </div>
-              <div>
-                <label>Jaminan</label>
-                <select id="bkGuarantee">
-                  <option value="guaranteed" selected>Guaranteed</option>
-                  <option value="tentative">Tentative</option>
-                </select>
-              </div>
-            </div>
-            <div style="margin-top:10px" class="form-grid">
-              <div><label>Catatan / Request</label><input id="bkNotes" placeholder="Late check-in, non-smoking..." /></div>
-            </div>
-            <div class="btn-row" style="align-items:center;margin-top:12px">
-              <button class="sec" onclick="previewBooking()">Hitung Estimasi Harga</button>
-              <button class="ok" onclick="submitBooking()">Simpan Reservasi</button>
-              <span id="bkPreviewMsg" class="sub"></span>
-            </div>
-          </div>
-
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-              <strong>Daftar Reservasi &amp; Registrasi</strong>
-              <div style="display:flex;gap:8px;align-items:center">
-                <select id="bkFilterStatus" style="width:auto" onchange="renderBookings()">
-                  <option value="all">Semua Status</option>
-                  <option value="confirmed">Confirmed</option>
-                  <option value="checked_in">Checked-In</option>
-                  <option value="checked_out">Checked-Out</option>
-                  <option value="no_show">No-Show</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
-                <input id="bkSearch" style="width:200px" placeholder="Cari kode / tamu..." oninput="renderBookings()" />
-              </div>
-            </div>
-            <div style="overflow-x:auto">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Kode</th><th>Kamar</th><th>Tamu</th><th>Source</th><th>Check-In</th><th>Check-Out</th><th>Total</th><th>Status</th><th>Aksi Front Office</th>
-                  </tr>
-                </thead>
-                <tbody id="bookingsBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <!-- TAB 3: FO CASHIER / GUEST FOLIO -->
-        <div id="tab-folio" class="panel">
-          <div class="card">
-            <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
-              <div style="min-width:280px;flex:1">
-                <label>Pilih Booking untuk Buka Guest Folio</label>
-                <select id="folioSelect" onchange="loadFolio()"></select>
-              </div>
-              <button class="sec no-print" onclick="window.print()">Cetak Folio</button>
-            </div>
-          </div>
-          <div id="folioContent" class="grid-2"></div>
-        </div>
-
-        <!-- TAB 4: HOUSEKEEPING & RUNNER -->
-        <div id="tab-runner" class="panel">
+        <div id="tab-frontdesk" class="panel active">
           <div class="grid-2">
             <div class="card">
-              <strong>Buat Guest Request / Work Order (Power Pro Runner)</strong>
+              <strong>Check-In / Check-Out Cepat</strong>
               <div class="form-grid" style="margin-top:10px">
-                <div><label>Kamar</label><select id="rqRoom"></select></div>
+                <div><label>Kode Booking</label><input id="fdBooking" placeholder="HTL-1001" /></div>
                 <div>
-                  <label>Kategori</label>
-                  <select id="rqType">
-                    <option value="guest_request">Guest Request</option>
-                    <option value="housekeeping">Housekeeping</option>
-                    <option value="maintenance">Maintenance</option>
-                    <option value="lost_found">Lost &amp; Found</option>
-                  </select>
-                </div>
-                <div>
-                  <label>Prioritas</label>
-                  <select id="rqPrio">
-                    <option value="low">Low</option>
-                    <option value="medium" selected>Medium</option>
-                    <option value="high">High</option>
+                  <label>Aksi</label>
+                  <select id="fdAction">
+                    <option value="check_in">Check-In</option>
+                    <option value="check_out">Check-Out</option>
                   </select>
                 </div>
               </div>
-              <div style="margin-top:10px">
-                <label>Deskripsi Permintaan</label>
-                <input id="rqDesc" placeholder="Contoh: Tambah 2 handuk, AC kurang dingin..." />
-              </div>
-              <div class="btn-row"><button class="ok" onclick="createRequest()">Kirim Request</button></div>
+              <div class="btn-row"><button class="ok" onclick="fdProcess()">Proses</button></div>
+              <div id="fdResult" style="margin-top:10px" class="sub"></div>
             </div>
 
             <div class="card">
-              <strong>Antrian Request &amp; Maintenance</strong>
+              <strong>Buat Reservasi Baru</strong>
+              <div class="form-grid" style="margin-top:10px">
+                <div><label>Nama Tamu</label><input id="fdName" placeholder="Budi Santoso" /></div>
+                <div><label>Kamar</label><select id="fdRoom"></select></div>
+                <div><label>Check-In</label><input id="fdIn" type="date" /></div>
+                <div><label>Check-Out</label><input id="fdOut" type="date" /></div>
+              </div>
+              <div class="btn-row"><button class="ok" onclick="fdBook()">Simpan Reservasi</button></div>
+              <div id="fdBookResult" style="margin-top:10px" class="sub"></div>
+            </div>
+
+            <div class="card">
+              <strong>Daftar Tamu Aktif</strong>
               <div style="overflow-x:auto;margin-top:10px">
                 <table>
-                  <thead><tr><th>#</th><th>Kamar</th><th>Tipe</th><th>Deskripsi</th><th>Prioritas</th><th>Status</th><th>Aksi</th></tr></thead>
-                  <tbody id="requestsBody"></tbody>
+                  <thead><tr><th>Kode</th><th>Kamar</th><th>Tamu</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <tbody id="fdBookingsBody"></tbody>
                 </table>
               </div>
             </div>
-          </div>
-        </div>
 
-        <!-- TAB 5: GUEST CRM -->
-        <div id="tab-crm" class="panel">
-          <div class="grid-2">
             <div class="card">
-              <strong>Simpan / Update Profil Tamu (CRM)</strong>
+              <strong>Request Tamu / Housekeeping</strong>
               <div class="form-grid" style="margin-top:10px">
-                <div><label>Nama Tamu</label><input id="crmName" placeholder="Tari Putri" /></div>
-                <div><label>No. HP (ID Unik)</label><input id="crmPhone" placeholder="08123456789" /></div>
-                <div>
-                  <label>VIP Tier</label>
-                  <select id="crmTier">
-                    <option value="regular">Regular</option>
-                    <option value="silver">Silver</option>
-                    <option value="gold">Gold VIP</option>
-                  </select>
-                </div>
+                <div><label>Kamar</label><select id="fdReqRoom"></select></div>
+                <div><label>Deskripsi</label><input id="fdReqDesc" placeholder="Extra handuk, AC, dll." /></div>
               </div>
-              <div style="margin-top:10px">
-                <label>Preferensi Kamar / Catatan</label>
-                <input id="crmPref" placeholder="High floor, non-smoking, extra pillow" />
-              </div>
-              <div class="btn-row"><button class="ok" onclick="saveGuestProfile()">Simpan Profil</button></div>
-            </div>
-
-            <div class="card">
-              <strong>Cari Riwayat Tamu</strong>
-              <div style="display:flex;gap:8px;margin-top:10px">
-                <input id="crmQuery" placeholder="Ketik nama atau no. HP..." />
-                <button onclick="searchGuest()">Cari</button>
-              </div>
-              <div id="crmResult" style="margin-top:12px" class="sub">Masukkan nama atau no. HP untuk melihat profil &amp; riwayat menginap.</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- TAB 6: NIGHT AUDIT (END OF DAY) -->
-        <div id="tab-nightaudit" class="panel">
-          <div class="grid-2">
-            <div class="card">
-              <strong>Night Audit Execution (End of Day)</strong>
-              <p class="sub" style="line-height:1.5">
-                Menutup transaksi harian pada <strong>Business Date</strong> aktif, menghitung Occupancy %, ADR, RevPAR,
-                serta memajukan tanggal operasional hotel ke hari berikutnya (+1 hari).
-              </p>
-              <div style="margin:10px 0">
-                <label style="display:flex;align-items:center;gap:8px;color:var(--text);cursor:pointer">
-                  <input id="naNoShow" type="checkbox" style="width:auto" />
-                  Otomatis tandai tamu <code>confirmed</code> yang belum check-in hari ini sebagai <strong>No-Show</strong>
-                </label>
-              </div>
-              <div><label>Catatan Night Auditor</label><input id="naNotes" placeholder="Shift 3 reconciliation OK" /></div>
-              <div class="btn-row" style="margin-top:12px">
-                <button class="warn" onclick="executeNightAudit()">Jalankan Night Audit (Close Business Day)</button>
-              </div>
-            </div>
-
-            <div class="card">
-              <strong>Riwayat Night Audit</strong>
-              <div style="overflow-x:auto;margin-top:10px">
-                <table>
-                  <thead><tr><th>Tanggal</th><th>Occ%</th><th>Room Rev</th><th>Charges</th><th>Payments</th><th>ADR</th><th>RevPAR</th></tr></thead>
-                  <tbody id="auditsBody"></tbody>
-                </table>
-              </div>
+              <div class="btn-row"><button class="ok" onclick="fdRequest()">Kirim Request</button></div>
+              <div id="fdReqResult" style="margin-top:10px" class="sub"></div>
             </div>
           </div>
         </div>
@@ -687,13 +488,12 @@ DASHBOARD_HTML = r"""<!doctype html>
     </div>
   </div>
 
-  <!-- AI CHAT BACKDROP + PANEL -->
   <div class="agent-backdrop" id="agentBackdrop" onclick="toggleAgentPanel()"></div>
   <aside class="agent-panel" id="agentPanel">
     <div class="agent-head">
       <div class="meta">
         <strong>PowerFO AI Agent</strong>
-        <div class="sub">Terhubung via MCP (stdio &#8594; hotel-mcp)</div>
+        <div class="sub">Terhubung via MCP (&#8594; hotel-mcp)</div>
       </div>
       <button class="agent-close" onclick="toggleAgentPanel(); return false;">&#215;</button>
     </div>
@@ -701,12 +501,10 @@ DASHBOARD_HTML = r"""<!doctype html>
       <button class="chip" onclick="usePrompt('buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam di kamar deluxe harga kamar 350k sudah include breakfast')">+ Rifaldi 350k + Breakfast</button>
       <button class="chip" onclick="usePrompt('Apa itu Room Blocking?')">Glosarium</button>
       <button class="chip" onclick="usePrompt('Analisis tren occupancy untuk periode yang dipilih.')">Analisis Occ%</button>
-      <button class="chip" onclick="usePrompt('Tolong analisis masalah ini: ota reservation tidak masuk pms.')">Troubleshoot OTA</button>
       <button class="chip" onclick="usePrompt('Tolong buat tiket bantuan it.')">Buat Tiket IT</button>
-      <button class="chip" onclick="usePrompt('jalankan night audit')">Night Audit</button>
     </div>
     <div id="agentMsgs" class="agent-msgs">
-      <div class="msg bot">Halo! Ketik perintah resepsionis apa saja — saya akan memanggil <strong>hotel-mcp</strong>, menyiapkan preview, dan menunggu konfirmasi Anda sebelum menyimpan ke database.</div>
+      <div class="msg bot">Halo! Saya asisten AI Power Pro Hotel. Ketik perintah apa saja atau pilih chip di atas.</div>
     </div>
     <div class="agent-input">
       <input id="agentInput" placeholder="Contoh: buatkan reservation atas nama Rifaldi..." onkeydown="if(event.key==='Enter'){sendAgent()}" />
@@ -717,6 +515,381 @@ DASHBOARD_HTML = r"""<!doctype html>
   <div id="toast" class="toast"></div>
 
   <script>
+    const rp = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
+
+    async function logoutUser() {
+      try { await fetch("/api/logout", { method: "POST" }); } catch (e) {}
+      document.cookie = "session_id=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT;";
+      location.href = "/login";
+    }
+
+    function toast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = isErr ? "toast err" : "toast";
+      el.style.display = "block";
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => { el.style.display = "none"; }, 4200);
+    }
+
+    async function api(url, payload) {
+      const opts = payload
+        ? { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload) }
+        : { method: "GET" };
+      const res = await fetch(url, opts);
+      if (res.status === 401) { toast("Sesi habis, silakan login lagi.", true); location.href = "/login"; throw new Error("not_authenticated"); }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Permintaan gagal");
+      return data;
+    }
+
+    const aiChatBtn = document.getElementById("aiChatBtn");
+    const agentPanel = document.getElementById("agentPanel");
+    const agentBackdrop = document.getElementById("agentBackdrop");
+
+    function toggleAgentPanel() {
+      const open = !agentPanel.classList.contains("open");
+      agentPanel.classList.toggle("open");
+      agentBackdrop.classList.toggle("open");
+      aiChatBtn.classList.toggle("open", open);
+    }
+
+    function switchPage(page, btn) {
+      document.querySelectorAll(".nav").forEach(n => n.classList.remove("active"));
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("tab-" + page).classList.add("active");
+    }
+
+    async function loadAll() {
+      try {
+        const rooms = await api("/api/dashboard");
+        const roomOpts = rooms.rooms.map(r => `<option value="${r.room_number}">Kamar ${r.room_number} (${r.room_type})</option>`).join("");
+        document.getElementById("fdRoom").innerHTML = roomOpts;
+        document.getElementById("fdReqRoom").innerHTML = roomOpts;
+
+        const today = new Date().toISOString().slice(0, 10);
+        document.getElementById("fdIn").value = today;
+        document.getElementById("fdOut").value = today;
+
+        renderFrontdeskBookings();
+      } catch (e) {
+        if (e.message !== "not_authenticated") toast(e.message, true);
+      }
+    }
+
+    function renderFrontdeskBookings() {
+      // Will be populated when dashboard data loads
+    }
+
+    async function fdProcess() {
+      const code = document.getElementById("fdBooking").value;
+      const action = document.getElementById("fdAction").value;
+      if (!code) return toast("Masukkan kode booking.", true);
+      try {
+        const res = await api("/api/action", { action, booking_code: code });
+        toast(res.message);
+        document.getElementById("fdBooking").value = "";
+        document.getElementById("fdResult").textContent = "";
+        await loadAll();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function fdBook() {
+      try {
+        const res = await api("/api/bookings", {
+          room_number: document.getElementById("fdRoom").value,
+          guest_name: document.getElementById("fdName").value,
+          check_in: document.getElementById("fdIn").value,
+          check_out: document.getElementById("fdOut").value,
+          confirm: true,
+        });
+        toast("Reservasi dibuat: " + res.booking_code);
+        document.getElementById("fdName").value = "";
+        document.getElementById("fdBookResult").textContent = "";
+        await loadAll();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function fdRequest() {
+      try {
+        await api("/api/requests", {
+          room_number: document.getElementById("fdReqRoom").value,
+          description: document.getElementById("fdReqDesc").value,
+        });
+        document.getElementById("fdReqDesc").value = "";
+        toast("Request terkirim.");
+        await loadAll();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    function esc(s) { return String(s || "").replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+    function fmtBot(txt) { return esc(txt).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`(.+?)`/g, "<code>$1</code>"); }
+    function appendAgentMsg(role, text, trace = [], pending = null) {
+      const box = document.getElementById("agentMsgs");
+      const div = document.createElement("div");
+      div.className = "msg " + (role === "user" ? "user" : "bot");
+      let html = role === "user" ? esc(text) : fmtBot(text);
+      if (trace && trace.length) {
+        html += `<div class="trace-row">` + trace.map(t => `<span class="trace-pill">MCP: ${esc(t.tool)}</span>`).join("") + `</div>`;
+      }
+      div.innerHTML = html;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+    function usePrompt(txt) { document.getElementById("agentInput").value = txt; sendAgent(); }
+    async function sendAgent() {
+      const inp = document.getElementById("agentInput");
+      const text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      appendAgentMsg("user", text);
+      try {
+        const res = await api("/api/agent", { message: text, session_context: {} });
+        appendAgentMsg("bot", res.reply, res.trace || []);
+      } catch (e) {
+        appendAgentMsg("bot", "Error: " + e.message);
+        toast(e.message, true);
+      }
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>"""
+
+DASHBOARD_HTML = r"""<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard &mdash; Power Pro Hotel System</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    html, body { margin: 0; background: #f8fafc; color: #111827; overflow-x: hidden; }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 60;
+      background: #ffffff; border-bottom: 1px solid #e2e8f0;
+      height: 56px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 22px; flex-wrap: wrap; gap: 10px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .logo {
+      background: linear-gradient(135deg, #2563eb, #06b6d4); color: #fff;
+      font-weight: 800; padding: 6px 11px; border-radius: 8px; font-size: 14px; letter-spacing: .4px;
+    }
+    .title { font-weight: 700; font-size: 16px; }
+    .sub { color: #6b7280; font-size: 12px; }
+
+    .topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    button.nav {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px;
+    }
+    button.nav.active { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.nav:hover { background: #e2e8f0; }
+    button.ai-chat {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 10px; padding: 8px 11px; cursor: pointer; font-weight: 700;
+      font-size: 12.5px; display: flex; align-items: center; gap: 8px;
+    }
+    button.ai-chat.open { border-color: #0ea5e9; color: #0ea5e9; background: #dbeafe; }
+    button.ai-chat .ic {
+      width: 20px; height: 20px; border-radius: 6px; background: #f1f5f9;
+      border: 1px solid #cbd5e1; display: grid; place-items: center; font-size: 15px;
+    }
+    button.ai-chat.open .ic { background: #0ea5e9; border-color: #0ea5e9; color: #fff; }
+    button.logout {
+      background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827;
+      border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 12.5px;
+    }
+    button.logout:hover { background: #e2e8f0; }
+
+    .wrap { max-width: 1400px; margin: 0 auto; padding: 16px 22px 40px; }
+    .main-layout { display: grid; grid-template-columns: 1fr; gap: 0; position: relative; }
+
+    .agent-backdrop {
+      display: none; position: fixed; inset: 0;
+      background: rgba(2, 6, 23, 0.5); backdrop-filter: blur(3px);
+      z-index: 55;
+    }
+    .agent-backdrop.open { display: block; }
+    .agent-panel {
+      position: fixed; top: 56px; right: 0;
+      width: 430px; height: calc(100vh - 56px);
+      background: #ffffff; border-left: 1px solid #e2e8f0;
+      box-shadow: -12px 0 35px rgba(0,0,0,.15);
+      display: flex; flex-direction: column; z-index: 60;
+      transform: translateX(100%); transition: transform .28s ease;
+    }
+    .agent-panel.open { transform: translateX(0); }
+
+    .agent-head {
+      padding: 10px 14px; border-bottom: 1px solid #e2e8f0;
+      display: flex; justify-content: space-between; align-items: center;
+      background: #f8fafc;
+    }
+    .agent-head .meta strong { font-size: 14px; display: block; }
+    .agent-head .meta .sub { font-size: 11px; color: #6b7280; }
+    .agent-close { background: transparent; border: 0; color: #6b7280; cursor: pointer; font-size: 17px; padding: 4px; line-height: 1; }
+    .agent-close:hover { color: #111827; }
+
+    .agent-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+    .chip {
+      background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd;
+      border-radius: 999px; padding: 4px 9px; font-size: 11px; cursor: pointer; font-weight: 600;
+    }
+    .chip:hover { background: #bfdbfe; }
+
+    .agent-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; max-width: 97%; white-space: pre-wrap; }
+    .msg.user { align-self: flex-end; background: #0ea5e9; color: #fff; border-bottom-right-radius: 3px; }
+    .msg.bot { align-self: flex-start; background: #f1f5f9; border: 1px solid #e2e8f0; border-bottom-left-radius: 3px; }
+    .trace-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .trace-pill { background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 10.5px; padding: 2px 7px; border-radius: 6px; font-family: monospace; }
+    .confirm-box { margin-top: 8px; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 9px; padding: 10px; }
+    .agent-input { padding: 10px 12px; border-top: 1px solid #e2e8f0; display: flex; gap: 8px; background: #f8fafc; }
+    .agent-input input { flex: 1; background: #fff; color: #111827; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 11px; font-size: 13px; }
+    .agent-input button { background: #0ea5e9; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+    .agent-input button:hover { opacity: .9; }
+
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 11px 14px; }
+    .kpi-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: #0ea5e9; }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 16px; }
+    .tab {
+      background: #fff; color: #6b7280; border: 1px solid #e2e8f0;
+      border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    .tab.active { background: #0ea5e9; color: #fff; border-color: #0ea5e9; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 11px; padding: 14px 16px; margin-bottom: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+    .rooms-rack { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .room-card {
+      background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px;
+      border-left: 4px solid #e2e8f0;
+    }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px;
+    }
+    .VC, .clean { background: #064e3b; color: #34d399; }
+    .VD, .dirty { background: #78350f; color: #fbbf24; }
+    .OC, .confirmed { background: #0c4a6e; color: #38bdf8; }
+    .OD { background: #7c2d12; color: #fb923c; }
+    .OO, .maintenance, .no_show { background: #7f1d1d; color: #f87171; }
+
+    button {
+      background: #0ea5e9; color: #fff; border: 0; border-radius: 7px;
+      padding: 6px 11px; cursor: pointer; font-weight: 600; font-size: 12px;
+    }
+    button:hover { opacity: .9; }
+    button.ok { background: #059669; }
+    button.warn { background: #b45309; }
+    button.danger { background: #b91c1c; }
+    button.sec { background: #f1f5f9; border: 1px solid #cbd5e1; color: #111827; }
+    button.sm { padding: 4px 8px; font-size: 11.5px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    label { display: block; font-size: 11.5px; color: #6b7280; margin-bottom: 4px; font-weight: 600; }
+    input, select, textarea {
+      width: 100%; background: #fff; color: #111827; border: 1px solid #cbd5e1;
+      border-radius: 7px; padding: 7px 10px; font-size: 13px;
+    }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    th { color: #6b7280; font-weight: 600; font-size: 11.5px; text-transform: uppercase; }
+    .tape-table th, .tape-table td { border: 1px solid #e2e8f0; text-align: center; padding: 6px 4px; font-size: 11.5px; }
+    .tape-booked { background: #dbeafe; color: #1d4ed8; font-weight: 600; border-radius: 4px; padding: 3px 4px; }
+    .tape-in { background: #d1fae5; color: #065f46; font-weight: 600; border-radius: 4px; padding: 3px 4px; }
+    .toast {
+      position: fixed; right: 18px; bottom: 18px; max-width: 420px; z-index: 99;
+      background: #1e293b; border: 1px solid #0ea5e9; color: #f8fafc;
+      padding: 11px 15px; border-radius: 10px; font-size: 13px; display: none; box-shadow: 0 10px 25px rgba(0,0,0,.15);
+    }
+    .toast.err { border-color: #ef4444; background: #fee2e2; color: #991b1b; }
+
+    @media (max-width: 1080px) {
+      .agent-panel { width: 100%; }
+      .topbar { flex-direction: column; align-items: stretch; gap: 12px; padding: 12px 22px; height: auto; }
+      .topbar-left, .topbar-right { width: 100%; justify-content: center; }
+    }
+    @media print { .topbar .btn-row, .tabs, .no-print, .agent-panel, .agent-backdrop { display: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="logo">Power Pro</div>
+        <div>
+          <div class="title">Hotel Dashboard</div>
+          <div class="sub">Power Pro Hotel System &#8226; MCP Unified</div>
+        </div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button class="nav active" id="navDashboard" onclick="switchPage('dashboard', this)">Dashboard</button>
+      <button class="nav" id="navFrontdesk" onclick="switchPage('frontdesk', this)">Front Desk</button>
+      <button class="ai-chat" id="aiChatBtn" title="Buka Asisten AI" onclick="toggleAgentPanel()">
+        <span class="ic">&#128172;</span> <span>AI Chat</span>
+      </button>
+      <button class="logout" onclick="logoutUser()">Keluar</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div id="kpis" class="kpis"></div>
+
+    <div class="main-layout">
+      <div>
+        <div id="tab-dashboard" class="panel active">
+          <div id="dashboardContent" style="margin-bottom:20px"></div>
+        </div>
+        <div id="tab-frontdesk" class="panel">
+          <div class="card">
+            <strong>Halaman Front Desk</strong>
+            <div class="sub" style="margin-top:6px">Klik tab "Front Desk" di atas untuk mengakses fitur check-in, check-out, dan reservasi cepat.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="agent-backdrop" id="agentBackdrop" onclick="toggleAgentPanel()"></div>
+  <aside class="agent-panel" id="agentPanel">
+    <div class="agent-head">
+      <div class="meta">
+        <strong>PowerFO AI Agent</strong>
+        <div class="sub">Terhubung via MCP (&#8594; hotel-mcp)</div>
+      </div>
+      <button class="agent-close" onclick="toggleAgentPanel(); return false;">&#215;</button>
+    </div>
+    <div class="agent-chips">
+      <button class="chip" onclick="usePrompt('buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam di kamar deluxe harga kamar 350k sudah include breakfast')">+ Rifaldi 350k + Breakfast</button>
+      <button class="chip" onclick="usePrompt('Apa itu Room Blocking?')">Glosarium</button>
+      <button class="chip" onclick="usePrompt('Analisis tren occupancy untuk periode yang dipilih.')">Analisis Occ%</button>
+      <button class="chip" onclick="usePrompt('Tolong buat tiket bantuan it.')">Buat Tiket IT</button>
+    </div>
+    <div id="agentMsgs" class="agent-msgs">
+      <div class="msg bot">Halo! Saya asisten AI Power Pro Hotel. Ketik perintah apa saja atau pilih chip di atas.</div>
+    </div>
+    <div class="agent-input">
+      <input id="agentInput" placeholder="Contoh: buatkan reservation atas nama Rifaldi..." onkeydown="if(event.key==='Enter'){sendAgent()}" />
+      <button onclick="sendAgent()">Kirim</button>
+    </div>
+  </aside>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+
     let STATE = null;
     let PENDING_ACTION = null;
     let AGENT_CONTEXT = {};
@@ -1270,9 +1443,11 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
 
     loadAll();
+  
   </script>
 </body>
-</html>"""
+</html>
+"""
 
 # ---------------------------------------------------------------------------
 # Aplikasi Starlette
@@ -1282,6 +1457,12 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
 
     async def homepage(_request: Request) -> HTMLResponse:
         return HTMLResponse(DASHBOARD_HTML)
+
+    async def dashboard_page(_request: Request) -> HTMLResponse:
+        return HTMLResponse(DASHBOARD_HTML)
+
+    async def frontdesk_page(_request: Request) -> HTMLResponse:
+        return HTMLResponse(FRONTDESK_HTML)
 
     async def login_page(_request: Request) -> HTMLResponse:
         return HTMLResponse(LOGIN_HTML)
@@ -1555,6 +1736,8 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
     return Starlette(
         routes=[
             Route("/", homepage, methods=["GET"]),
+            Route("/dashboard", dashboard_page, methods=["GET"]),
+            Route("/frontdesk", frontdesk_page, methods=["GET"]),
             Route("/login", login_page, methods=["GET"]),
             Route("/api/login", api_login, methods=["POST"]),
             Route("/api/logout", api_logout, methods=["POST"]),
