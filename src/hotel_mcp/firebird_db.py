@@ -15,6 +15,7 @@ Fitur utama:
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -119,9 +120,10 @@ class FirebirdStorage:
         """Buka koneksi ke file GDB. Gagal dengan pesan jelas jika `fdb` tidak ada."""
         if not _FDB_AVAILABLE:
             raise RuntimeError(
-                "Driver Firebird (`fdb`) tidak terinstall. "
+                f"Driver Firebird (`fdb`) tidak terinstall pada Python ini: {sys.executable}\n"
                 "Instal dengan: pip install fdb\n"
-                "Kemudian pastikan file .gdb dapat diakses oleh Firebird server/server klasik."
+                "Pastikan server uvicorn dijalankan dengan Python yang SAMA tempat lo install fdb.\n"
+                "Contoh: .venv\\Scripts\\python.exe -m uvicorn hotel_mcp.web:create_web_app --factory --port 8850"
             )
         if not self.gdb_path.exists():
             raise FileNotFoundError(f"File GDB tidak ditemukan: {self.gdb_path}")
@@ -162,8 +164,9 @@ class FirebirdStorage:
 
         if not _FDB_AVAILABLE:
             schema.error = (
-                "Driver Firebird (`fdb`) tidak terinstall. "
-                "Instal dengan: pip install fdb"
+                f"Driver Firebird (`fdb`) tidak terinstall pada Python ini: {sys.executable}\n"
+                "Instal dengan: pip install fdb\n"
+                "Pastikan server uvicorn dijalankan dengan Python yang SAMA tempat lo install fdb."
             )
             return schema
 
