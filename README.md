@@ -357,6 +357,41 @@ Lalu restart penuh aplikasi client agar konfigurasi terbaca.
 
 ---
 
+## 9b. Pakai Google Gemini API sebagai LLM Agen (tanpa LLM lain)
+
+Kalau kamu **ga mau pakai LLM/OpenAI-compatible wrapper** dan mau pakai **Gemini API langsung** sebagai otak agen MCP, atur environment variable ini sebelum menjalankan server:
+
+| Env Var | Contoh | Keterangan |
+|---------|--------|------------|
+| `GEMINI_API_KEY` | `AIzaSyXXXX...` | API key dari Google AI Studio (wajib) |
+| `GEMINI_MODEL` | `gemini-1.5-flash` | Model Gemini (default: `gemini-1.5-flash`) |
+
+Contoh di Linux/macOS:
+
+```bash
+export GEMINI_API_KEY="AIzaSyXXXXXXXXXXXXXXXXXXXXXXX"
+export GEMINI_MODEL="gemini-1.5-flash"
+PYTHONPATH=src .venv/bin/python -m uvicorn hotel_mcp.web:create_web_app --factory --host 0.0.0.0 --port 8850
+```
+
+Contoh di Windows (PowerShell):
+
+```powershell
+$env:GEMINI_API_KEY="AIzaSyXXXXXXXXXXXXXXXXXXXXXXX"
+$env:GEMINI_MODEL="gemini-1.5-flash"
+```
+
+Agen MCP (`src/hotel_mcp/agent.py`) akan otomatis deteksi `GEMINI_API_KEY`. Kalau ada, Gemini API akan digunakan sebagai LLM utama untuk function calling terhadap 33 MCP tools. Kalau tidak ada, agen akan fallback ke OpenAI-compatible LLM (`HOTEL_LLM_BASE_URL`) atau built-in agent (tanpa LLM).
+
+Buat file `.env` di root project (opsional):
+
+```
+GEMINI_API_KEY=AIzaSyXXXXXXXXXXXXXXXXXXXXXXX
+GEMINI_MODEL=gemini-1.5-flash
+```
+
+---
+
 ## 10. Credential Default & Catatan
 
 | Item | Nilai |
