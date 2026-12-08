@@ -299,6 +299,139 @@ def _try_llm_agent_supported() -> tuple[str, str, str] | None:
     return base_url.rstrip("/"), model, api_key
 
 
+def _try_gemini_supported() -> tuple[str, str] | None:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash").strip()
+    return api_key, model
+
+
+async def _run_with_gemini(
+    session: ClientSession,
+    trace: list[dict[str, Any]],
+    message: str,
+    business_date: str,
+    gemini_cfg: tuple[str, str],
+    context: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Panggil Google Gemini API langsung (generateContent) dengan function calling."""
+    api_key, model = gemini_cfg
+    tools_resp = await session.list_tools()
+    function_declarations = [
+        {
+            "name": t.name,
+            "description": t.description or "",
+            "parameters": t.inputSchema,
+        }
+        for t in tools_resp.tools
+    ]
+    ctx_note = f" Konteks percakapan: {json.dumps(context)}." if context else ""
+    system_instruction = (
+        f"Anda adalah Asisten AI Perusahaan PowerPro. Tanggal bisnis hotel hari ini adalah {business_date}.{ctx_note} "
+        "Selalu panggil MCP tool yang sesuai (fo_operations_query, hk_operations_query, ar_query, ap_query, "
+        "`gl_finance_query`, `pos_query`, `inventory_query`, `engineering_query`, `it_admin_query`, `create_booking`, dst.) "
+        "sebelum menjawab. Jangan pernah mengangka-angka. JANGAN pernah mengirim confirm=True pada create_booking/cancel_booking di percakapan pertama. "
+        "Balas dalam bahasa Indonesia yang jelas."
+    )
+
+    contents: list[dict[str, Any]] = [
+        {"role": "user", "parts": [{"text": message}]}
+    ]
+
+    for _ in range(6):
+        req_body = json.dumps(
+            {
+                "systemInstruction": {"parts": [{"text": system_instruction}]},
+                "contents": contents,
+                "tools": [{"functionDeclarations": function_declarations}]
+                if function_declarations
+                else [],
+                "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+            }
+        ).encode("utf-8")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        req = urllib_request.Request(
+            url,
+            data=req_body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return None
+        parts = candidates[0].get("content", {}).get("parts", [])
+
+        text_parts = [p.get("text", "") for p in parts if p.get("text")]
+        function_calls = [p.get("functionCall") for p in parts if p.get("functionCall")]
+
+        if function_calls:
+            # Simpan respons model (dengan functionCall) ke riwayat percakapan
+            contents.append({"role": "model", "parts": parts})
+
+            for fc in function_calls:
+                fn_name = fc.get("name")
+                fn_args = fc.get("args") or {}
+                if fn_name in ("create_booking", "cancel_booking"):
+                    fn_args["confirm"] = False
+                result_data = await _call_mcp_tool(session, trace, fn_name, fn_args)
+                if (
+                    fn_name == "create_booking"
+                    and isinstance(result_data, dict)
+                    and "estimated_total" in result_data
+                ):
+                    include_breakfast = bool(
+                        re.search(r"breakfast|sarapan", message, re.IGNORECASE)
+                    )
+                    return {
+                        "reply": "Preview reservasi via `hotel-mcp` sudah siap. Klik **Konfirmasi & Simpan** (atau balas `ya`).",
+                        "pending_action": {
+                            "kind": "create_booking",
+                            "title": "Konfirmasi Pembuatan Reservasi",
+                            "summary": result_data,
+                            "include_breakfast": include_breakfast,
+                            "nights": result_data["nights"],
+                            "tool_args": fn_args,
+                            "mode": f"gemini:{model}",
+                        },
+                        "refresh_dashboard": False,
+                        "trace": trace,
+                        "context": context,
+                        "mode": f"gemini:{model}",
+                    }
+                contents.append(
+                    {
+                        "role": "function",
+                        "parts": [
+                            {
+                                "functionResponse": {
+                                    "name": fn_name,
+                                    "response": result_data,
+                                }
+                            }
+                        ],
+                    }
+                )
+            continue
+
+        # Tidak ada pemanggilan fungsi — kembalikan teks
+        return {
+            "reply": "".join(text_parts) or "Selesai.",
+            "pending_action": None,
+            "refresh_dashboard": bool(trace),
+            "trace": trace,
+            "context": context,
+            "mode": f"gemini:{model}",
+        }
+    return None
+
+
 async def _run_with_external_llm(
     session: ClientSession,
     trace: list[dict[str, Any]],
@@ -1047,6 +1180,14 @@ async def run_agent_turn(
                         "context": context,
                         "mode": pending_action.get("mode", "builtin-mcp-agent"),
                     }
+
+            gemini_cfg = _try_gemini_supported()
+            if gemini_cfg is not None:
+                llm_out = await _run_with_gemini(
+                    session, trace, message, business_date, gemini_cfg, context
+                )
+                if llm_out is not None:
+                    return llm_out
 
             llm_cfg = _try_llm_agent_supported()
             if llm_cfg is not None:
