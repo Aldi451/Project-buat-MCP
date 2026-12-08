@@ -1,6 +1,6 @@
 @echo off
 :: ============================================================================
-:: run.bat — Jalankan PowerFO Hotel Web (hotel-mcp) di Windows Lokal
+:: run.bat - Jalankan PowerFO Hotel Web (hotel-mcp) di Windows Lokal
 :: ============================================================================
 :: Langkah:
 ::   1. Cek Python tersedia
@@ -12,7 +12,7 @@
 
 echo.
 echo ================================================================
-echo  PowerFO Hotel System — Web Dashboard (Lokal Windows)
+echo  PowerFO Hotel System - Web Dashboard (Lokal Windows)
 echo ================================================================
 echo.
 
