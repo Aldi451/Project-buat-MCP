@@ -392,6 +392,73 @@ GEMINI_MODEL=gemini-1.5-flash
 
 ---
 
+## 11. Firebird GDB Database Support
+
+Hotel-mcp sekarang mendukung database Firebird (file `.gdb` / `.fb`) sebagai sumber data tambahan. Fitur ini memungkinkan MCP untuk **mempelajari skema database Firebird** dan menebak API/MCP tool apa saja yang dibutuhkan, sehingga bisa dikembangkan ke hotel-mcp.
+
+### 11a. Install driver Firebird
+
+Driver `fdb` adalah opsional. Instal jika ingin menggunakan fitur Firebird:
+
+```bash
+.venv/bin/pip install fdb
+```
+
+### 11b. MCP Tools untuk Firebird
+
+| Tool | Fungsi |
+|------|--------|
+| `firebird_discover` | Pindai skema file `.gdb` / `.fb` (tabel, kolom, tipe, estimasi baris) |
+| `firebird_query` | Jalankan query SQL (SELECT only) terhadap file GDB |
+| `firebird_infer_tools` | Analisis skema dan kembalikan daftar saran MCP tool yang diperlukan |
+
+Contoh pemanggilan via MCP client:
+
+```json
+{
+  "name": "firebird_discover",
+  "arguments": { "gdb_path": "./data/hotel.gdb" }
+}
+```
+
+### 11c. Web Endpoint untuk Firebird
+
+Semua endpoint butuh sesi login (`ADMIN` / `pps88`):
+
+| Endpoint | Method | Fungsi |
+|----------|--------|--------|
+| `/api/firebird/discover` | POST | Pindai skema GDB |
+| `/api/firebird/query` | POST | Jalankan query SQL terhadap GDB |
+| `/api/firebird/infer-tools` | POST | Inferensi MCP tool dari skema GDB |
+
+Halaman UI: `/firebird` — tersedia di sidebar navigasi setelah login.
+
+### 11d. "Mempelajari API yang dibutuhkan oleh GDB"
+
+Fitur inti dari dukungan Firebird adalah **inferensi tool**:
+
+1. `firebird_discover` membaca `RDB$RELATIONS` dan `RDB$RELATION_FIELDS` dari file GDB untuk mengetahui tabel dan kolom apa saja yang ada.
+2. `infer_mcp_tools_from_schema()` mencocokkan nama tabel dengan konsep hotel (ROOM → kamar, GUEST → tamu, BOOKING → reservasi, INVOICE → tagihan, PAYMENT → pembayaran, dll.).
+3. Untuk setiap tabel yang cocok, sistem menyarankan MCP tool read + write yang sesuai (misalnya `fo_query_room`, `hk_query_housekeeping`, `ar_query_ar`).
+4. Hasilnya (`discovered_tools`) bisa digunakan sebagai acuan saat mengembangkan fitur baru ke hotel-mcp, sehingga tidak perlu menebak — struktur database Firebird yang memberi tahu tool apa yang harus dibuat.
+
+Contoh output `firebird_infer_tools`:
+
+```json
+{
+  "ok": true,
+  "total_tables": 12,
+  "total_columns": 89,
+  "discovered_tools": [
+    { "table": "ROOM", "label": "Kamar", "suggested_tool": "fo_query_room", "tool_group": "fo_query", "read_only": false },
+    { "table": "GUEST", "label": "Tam", "suggested_tool": "fo_query_guest", "tool_group": "fo_query", "read_only": false },
+    { "table": "INVOICE", "label": "Tagihan / Invoice", "suggested_tool": "fo_query_invoice", "tool_group": "fo_query", "read_only": false }
+  ]
+}
+```
+
+---
+
 ## 10. Credential Default & Catatan
 
 | Item | Nilai |
