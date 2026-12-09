@@ -94,8 +94,14 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             "You are a hotel front-desk assistant with read access to the hotel PMS "
             "and to any configured databases (FO / POS / BO / custom). Workflow for "
             "external databases: list_databases -> scan_database_schema -> "
-            "describe_database_table -> query_database (SELECT only). Always check "
-            "availability first via `check_availability` before calling "
+            "describe_database_table -> query_database (SELECT only). Analytics/"
+            "summary questions (revenue, transactions, rooms sold, guest statistics, "
+            "occupancy): treat scan_database_schema output as your data map — its "
+            "tables/columns plus `analytics_hints` (money/date/status columns) show "
+            "exactly where each figure lives; then compose aggregate SQL in "
+            "query_database (COUNT/SUM/AVG, GROUP BY date periods, date ranges via "
+            "`params`) and present the numbers with units and the period covered. "
+            "Always check availability first via `check_availability` before calling "
             "`create_booking`. Never pass confirm=True on `create_booking` or "
             "`cancel_booking` until the user explicitly confirms."
         ),
@@ -1063,12 +1069,18 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         database: str,
         include_sources: bool = False,
     ) -> dict[str, Any]:
-        """Pindai skema database terdaftar secara menyeluruh.
+        """Pindai skema database terdaftar secara menyeluruh — peta data untuk model AI.
 
         Membaca: tabel, kolom (tipe/nullable/default), view, stored procedures
         (+ parameter), trigger, index, generator/sequence, exception, domain,
         foreign key, estimasi jumlah baris, plus `discovered_tools` (saran tool
-        MCP untuk objek tersebut).
+        MCP untuk objek tersebut) dan `analytics_hints` (kolom uang/tanggal/status
+        + tips agregasi).
+
+        Gunakan hasil scan ini untuk BELAJAR merangkum data apa pun yang diminta
+        user (revenue, transaksi, kamar terjual, statistik tamu, okupansi):
+        cocokkan pertanyaan dengan tabel di `tables` + kolom di `analytics_hints`,
+        lalu susun SQL agregat di `query_database`.
 
         - `database`: nama dari `list_databases` (mis. "fo", "pos", "bo").
         - `include_sources`: true = sertakan source/DDL prosedur & trigger.
@@ -1085,7 +1097,11 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def describe_database_table(database: str, table: str) -> dict[str, Any]:
-        """Detail satu tabel/view: kolom lengkap, index, trigger terkait, dan jumlah baris."""
+        """Detail satu tabel/view: kolom lengkap, index, trigger terkait, dan jumlah baris.
+
+        Panggil ini sebelum menyusun WHERE / GROUP BY di `query_database` agar
+        nama kolom dan tipe datanya tepat.
+        """
         return _scan_describe_table(database, table)
 
     @mcp.tool(
@@ -1104,6 +1120,19 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         max_rows: int = 200,
     ) -> dict[str, Any]:
         """Jalankan SQL baca-saja (SELECT/WITH/PRAGMA/EXPLAIN) ke database terdaftar.
+
+        Untuk merangkum data (revenue, transaksi, kamar terjual, statistik tamu),
+        pakai agregasi — contoh:
+          - Revenue bulanan:
+            SELECT substr(paid_at, 1, 7) AS bulan, SUM(amount)
+            FROM payments GROUP BY bulan ORDER BY bulan;
+          - Jumlah kamar terjual per hari:
+            SELECT check_in, COUNT(*) FROM bookings GROUP BY check_in;
+          - Statistik tamu unik per status:
+            SELECT status, COUNT(DISTINCT guest) FROM bookings GROUP BY status;
+        Rentang tanggal: pakai WHERE + parameter `params` (JSON array),
+        contoh: WHERE paid_at >= ? AND paid_at < ? dengan params
+        ["2026-12-01", "2026-12-31"].
 
         - `database`: nama dari `list_databases`.
         - `sql`: satu perintah SELECT saja (menulis data ditolak).

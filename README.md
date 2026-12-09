@@ -180,7 +180,7 @@ Karena kedua jalur memanggil modul yang sama, data yang dilihat AI dan yang dili
 | Foreign key | `PRAGMA foreign_key_list` | `RDB$REF_CONSTRAINTS` |
 | Estimasi jumlah baris | `COUNT(*)` | `COUNT(*)` (best effort) |
 
-Hasilnya juga memuat **`discovered_tools`** — saran nama tool MCP per objek (mis. tabel `BOOKING` → `fo_query_booking`) supaya bisa dikembangkan jadi tool baru. `include_sources=true` menambahkan source/DDL prosedur & trigger.
+Hasilnya juga memuat **`discovered_tools`** — saran nama tool MCP per objek (mis. tabel `BOOKING` → `fo_query_booking`) supaya bisa dikembangkan jadi tool baru, dan **`analytics_hints`** — klasifikasi kolom uang (`money_columns`), tanggal (`date_columns`), dan status (`status_columns`) plus tips agregasi, supaya model AI bisa langsung merangkum data (revenue, transaksi, kamar terjual, statistik tamu) dengan SQL `SUM`/`COUNT`/`GROUP BY` tanpa membaca satu per satu setiap tabel. `include_sources=true` menambahkan source/DDL prosedur & trigger.
 
 ### 3.4 Query Baca-Saja — `schema_scan.run_read_query`
 
@@ -414,7 +414,7 @@ Serta resource:
 | `db://list` | JSON daftar database + status |
 | `db://{name}/schema` | Skema lengkap database terdaftar |
 
-Alur yang disarankan untuk AI: `list_databases` → `scan_database_schema` → `describe_database_table` → `query_database`.
+Alur yang disarankan untuk AI: `list_databases` → `scan_database_schema` → `describe_database_table` → `query_database`. Untuk pertanyaan ringkasan/statistik (revenue, jumlah kamar terjual, tamu unik, okupansi), model memakai `analytics_hints` dari hasil scan sebagai peta kolom lalu menyusun SQL agregat (`SUM`/`COUNT`/`GROUP BY` periode) di `query_database`.
 
 ### 8.3 Contoh prompt ke AI
 

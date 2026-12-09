@@ -6,7 +6,8 @@ custom) dan menghasilkan ringkasan lengkap yang diekspos ke MCP sebagai tool
 
     tables, columns, views, stored procedures (+ parameter), triggers,
     indexes, generators/sequences, exceptions, domains, constraints,
-    row-count estimasi, dan saran MCP tool (discovered_tools).
+    row-count estimasi, saran MCP tool (discovered_tools), dan
+    analytics_hints (kolom uang/tanggal/status untuk merangkum data).
 
 Dukungan tipe database:
     * firebird — via driver `fdb` (opsional; pesan jelas bila belum terinstall)
@@ -105,6 +106,91 @@ def _suggest_tools(objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
     return suggestions
+
+
+# ---------------------------------------------------------------------------
+# Analytics hints: petakan kolom uang/tanggal/status supaya model AI bisa
+# langsung merangkum data (revenue, transaksi, kamar terjual, statistik tamu)
+# tanpa membaca satu per satu setiap tabel.
+# ---------------------------------------------------------------------------
+
+_MONEY_HINTS = (
+    "amount",
+    "total",
+    "price",
+    "rate",
+    "balance",
+    "deposit",
+    "tax",
+    "charge",
+    "payment",
+    "revenue",
+    "fee",
+    "discount",
+    "paid",
+    "cost",
+    "nominal",
+)
+_DATE_EXACT = {
+    "check_in",
+    "check_out",
+    "checkin",
+    "checkout",
+    "arrdate",
+    "depdate",
+    "arr_date",
+    "dep_date",
+    "business_date",
+}
+_GROUP_HINTS = {"type", "category", "source", "method"}
+_HINT_CAP = 40
+
+
+def _build_analytics_hints(objs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Klasifikasi kolom objek (tabel/view) menjadi uang, tanggal, dan status."""
+    money: list[dict[str, str]] = []
+    dates: list[dict[str, str]] = []
+    statuses: list[dict[str, str]] = []
+    for obj in objs:
+        table = str(obj.get("name", ""))
+        for col in obj.get("columns") or []:
+            cname = str(col.get("name", ""))
+            if not cname:
+                continue
+            lower = cname.lower()
+            ref = {"table": table, "column": cname}
+            is_date = (
+                "date" in lower
+                or lower.endswith("_at")
+                or "_time" in lower
+                or lower in _DATE_EXACT
+            )
+            is_status = (
+                "status" in lower
+                or "state" in lower
+                or lower.endswith(("_type", "_method", "_category", "_source"))
+                or lower in _GROUP_HINTS
+            )
+            # Rantai eksklusif: tanggal > status/kategori > uang.
+            # (paid_at jangan di-SUM; payment_status juga bukan angka.)
+            if is_date:
+                dates.append(ref)
+            elif is_status:
+                statuses.append(ref)
+            elif any(hint in lower for hint in _MONEY_HINTS):
+                money.append(ref)
+    return {
+        "money_columns": money[:_HINT_CAP],
+        "date_columns": dates[:_HINT_CAP],
+        "status_columns": statuses[:_HINT_CAP],
+        "tips": (
+            "Cara merangkum: SUM(<money_columns>) untuk revenue/total, "
+            "COUNT(*) atau COUNT(DISTINCT ...) untuk jumlah transaksi/tamu/kamar terjual, "
+            "lalu GROUP BY <date_columns> (per hari/bulan) dan filter rentang tanggal via "
+            "WHERE + `params` JSON array di query_database. Contoh SQL agregat ada di "
+            "docstring query_database."
+        ),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -684,6 +770,9 @@ def scan_database_schema(
         result = _scan_sqlite(entry, include_sources=include_sources)
     if result.get("ok"):
         result["status"] = status
+        result["analytics_hints"] = _build_analytics_hints(
+            list(result.get("tables", [])) + list(result.get("views", []))
+        )
     return result
 
 
