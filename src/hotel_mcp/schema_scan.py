@@ -228,185 +228,216 @@ def _scan_firebird(entry: dict[str, Any], include_sources: bool) -> dict[str, An
             }
             (views if is_view else tables).append(payload)
 
+        # Tiap bagian metadata dijaga terpisah: bila satu query gagal (mis.
+        # versi Firebird berbeda), scan tetap lanjut dan kegagalannya dicatat
+        # di `warnings` alih-alih mematikan seluruh hasil.
+        warnings: list[str] = []
+
         # --- Stored procedures (+ parameter) ------------------------------
-        proc_rows = rows(
-            """
-            SELECT p.rdb$procedure_name,
-                   p.rdb$procedure_type,
-                   p.rdb$description,
-                   p.rdb$procedure_source
-            FROM rdb$procedures p
-            WHERE COALESCE(p.rdb$system_flag, 0) = 0
-            ORDER BY p.rdb$procedure_name
-            """
-        )
         procedures: list[dict[str, Any]] = []
-        for proc_name, proc_type, description, source in proc_rows:
-            pname = (proc_name or "").strip()
-            if not pname:
-                continue
-            param_rows = rows(
+        try:
+            proc_rows = rows(
                 """
-                SELECT pp.rdb$parameter_name,
-                       pp.rdb$parameter_type,
-                       f.rdb$field_type
-                FROM rdb$procedure_parameters pp
-                JOIN rdb$fields f ON pp.rdb$field_source = f.rdb$field_name
-                WHERE pp.rdb$procedure_name = ?
-                ORDER BY pp.rdb$parameter_number
-                """,
-                (proc_name,),
+                SELECT p.rdb$procedure_name,
+                       p.rdb$procedure_type,
+                       p.rdb$description,
+                       p.rdb$procedure_source
+                FROM rdb$procedures p
+                WHERE COALESCE(p.rdb$system_flag, 0) = 0
+                ORDER BY p.rdb$procedure_name
+                """
             )
-            parameters = [
-                {
-                    "name": (pn or "").strip(),
-                    "direction": "output" if ptype == 1 else "input",
-                    "type": _fb_type_name(ft or 0),
-                }
-                for pn, ptype, ft in param_rows
-            ]
-            procedures.append(
-                {
-                    "name": pname,
-                    # 0/NULL = legacy, 1 = selectable, 2 = executable
-                    "kind": "selectable" if proc_type == 1 else "executable",
-                    "description": (description.strip() if isinstance(description, str) else None),
-                    "parameters": parameters,
-                    "source": (source if include_sources else None),
-                }
-            )
+            for proc_name, proc_type, description, source in proc_rows:
+                pname = (proc_name or "").strip()
+                if not pname:
+                    continue
+                try:
+                    param_rows = rows(
+                        """
+                        SELECT pp.rdb$parameter_name,
+                               pp.rdb$parameter_type,
+                               f.rdb$field_type
+                        FROM rdb$procedure_parameters pp
+                        JOIN rdb$fields f ON pp.rdb$field_source = f.rdb$field_name
+                        WHERE pp.rdb$procedure_name = ?
+                        ORDER BY pp.rdb$parameter_number
+                        """,
+                        (proc_name,),
+                    )
+                except Exception as exc:
+                    warnings.append(f"Parameter prosedur {pname}: {exc}")
+                    param_rows = []
+                parameters = [
+                    {
+                        "name": (pn or "").strip(),
+                        "direction": "output" if ptype == 1 else "input",
+                        "type": _fb_type_name(ft or 0),
+                    }
+                    for pn, ptype, ft in param_rows
+                ]
+                procedures.append(
+                    {
+                        "name": pname,
+                        # 0/NULL = legacy, 1 = selectable, 2 = executable
+                        "kind": "selectable" if proc_type == 1 else "executable",
+                        "description": (description.strip() if isinstance(description, str) else None),
+                        "parameters": parameters,
+                        "source": (source if include_sources else None),
+                    }
+                )
+        except Exception as exc:
+            warnings.append(f"Stored procedures: {exc}")
 
         # --- Triggers -----------------------------------------------------
-        trig_rows = rows(
-            """
-            SELECT t.rdb$trigger_name,
-                   t.rdb$relation_name,
-                   t.rdb$trigger_type,
-                   t.rdb$trigger_inactive,
-                   t.rdb$description,
-                   t.rdb$trigger_source
-            FROM rdb$triggers t
-            WHERE COALESCE(t.rdb$system_flag, 0) = 0
-            ORDER BY t.rdb$trigger_name
-            """
-        )
-        _TRIGGER_TYPES = {
-            1: "BEFORE INSERT",
-            2: "AFTER INSERT",
-            3: "BEFORE UPDATE",
-            4: "AFTER UPDATE",
-            5: "BEFORE DELETE",
-            6: "AFTER DELETE",
-            17: "ON CONNECT",
-            18: "ON DISCONNECT",
-            19: "ON TRANSACTION START",
-            20: "ON TRANSACTION COMMIT",
-            21: "ON TRANSACTION ROLLBACK",
-            8192: "BEFORE OR AFTER STATEMENT",
-            16384: "BEFORE OR AFTER ROW",
-        }
-        triggers = []
-        for tname, trel, ttype, inactive, description, source in trig_rows:
-            name = (tname or "").strip()
-            if not name:
-                continue
-            triggers.append(
-                {
-                    "name": name,
-                    "table": (trel or "").strip(),
-                    "timing": _TRIGGER_TYPES.get(ttype or 0, f"TYPE({ttype})"),
-                    "active": not inactive,
-                    "description": (description.strip() if isinstance(description, str) else None),
-                    "source": (source if include_sources else None),
-                }
+        triggers: list[dict[str, Any]] = []
+        try:
+            trig_rows = rows(
+                """
+                SELECT t.rdb$trigger_name,
+                       t.rdb$relation_name,
+                       t.rdb$trigger_type,
+                       t.rdb$trigger_inactive,
+                       t.rdb$description,
+                       t.rdb$trigger_source
+                FROM rdb$triggers t
+                WHERE COALESCE(t.rdb$system_flag, 0) = 0
+                ORDER BY t.rdb$trigger_name
+                """
             )
+            _TRIGGER_TYPES = {
+                1: "BEFORE INSERT",
+                2: "AFTER INSERT",
+                3: "BEFORE UPDATE",
+                4: "AFTER UPDATE",
+                5: "BEFORE DELETE",
+                6: "AFTER DELETE",
+                17: "ON CONNECT",
+                18: "ON DISCONNECT",
+                19: "ON TRANSACTION START",
+                20: "ON TRANSACTION COMMIT",
+                21: "ON TRANSACTION ROLLBACK",
+                8192: "BEFORE OR AFTER STATEMENT",
+                16384: "BEFORE OR AFTER ROW",
+            }
+            for tname, trel, ttype, inactive, description, source in trig_rows:
+                name = (tname or "").strip()
+                if not name:
+                    continue
+                triggers.append(
+                    {
+                        "name": name,
+                        "table": (trel or "").strip(),
+                        "timing": _TRIGGER_TYPES.get(ttype or 0, f"TYPE({ttype})"),
+                        "active": not inactive,
+                        "description": (description.strip() if isinstance(description, str) else None),
+                        "source": (source if include_sources else None),
+                    }
+                )
+        except Exception as exc:
+            warnings.append(f"Triggers: {exc}")
 
         # --- Indexes -------------------------------------------------------
-        idx_rows = rows(
-            """
-            SELECT i.rdb$index_name,
-                   i.rdb$relation_name,
-                   i.rdb$unique_flag,
-                   i.rdb$index_type,
-                   s.rdb$field_name
-            FROM rdb$indices i
-            LEFT JOIN rdb$index_segments s ON s.rdb$index_name = i.rdb$index_name
-            WHERE COALESCE(i.rdb$system_flag, 0) = 0
-              AND i.rdb$index_name NOT LIKE 'RDB$%'
-            ORDER BY i.rdb$index_name, s.rdb$field_position
-            """
-        )
         idx_map: dict[str, dict[str, Any]] = {}
-        for iname, irel, unique_flag, itype, seg_field in idx_rows:
-            name = (iname or "").strip()
-            if not name:
-                continue
-            item = idx_map.setdefault(
-                name,
-                {
-                    "name": name,
-                    "table": (irel or "").strip(),
-                    "unique": bool(unique_flag),
-                    "descending": bool(itype),
-                    "columns": [],
-                },
+        try:
+            idx_rows = rows(
+                """
+                SELECT i.rdb$index_name,
+                       i.rdb$relation_name,
+                       i.rdb$unique_flag,
+                       i.rdb$index_type,
+                       s.rdb$field_name
+                FROM rdb$indices i
+                LEFT JOIN rdb$index_segments s ON s.rdb$index_name = i.rdb$index_name
+                WHERE COALESCE(i.rdb$system_flag, 0) = 0
+                  AND i.rdb$index_name NOT LIKE 'RDB$%'
+                ORDER BY i.rdb$index_name, s.rdb$field_position
+                """
             )
-            if seg_field:
-                item["columns"].append((seg_field or "").strip())
+            for iname, irel, unique_flag, itype, seg_field in idx_rows:
+                name = (iname or "").strip()
+                if not name:
+                    continue
+                item = idx_map.setdefault(
+                    name,
+                    {
+                        "name": name,
+                        "table": (irel or "").strip(),
+                        "unique": bool(unique_flag),
+                        "descending": bool(itype),
+                        "columns": [],
+                    },
+                )
+                if seg_field:
+                    item["columns"].append((seg_field or "").strip())
+        except Exception as exc:
+            warnings.append(f"Indexes: {exc}")
 
         # --- Generators / sequences ---------------------------------------
-        gen_rows = rows(
-            """
-            SELECT g.rdb$generator_name, g.rdb$initial_value
-            FROM rdb$generators g
-            WHERE COALESCE(g.rdb$system_flag, 0) = 0
-              AND g.rdb$generator_name NOT LIKE 'RDB$%'
-            ORDER BY g.rdb$generator_name
-            """
-        )
-        generators = [
-            {"name": (g or "").strip(), "initial_value": init}
-            for g, init in gen_rows
-            if (g or "").strip()
-        ]
+        generators: list[dict[str, Any]] = []
+        try:
+            gen_rows = rows(
+                """
+                SELECT g.rdb$generator_name, g.rdb$initial_value
+                FROM rdb$generators g
+                WHERE COALESCE(g.rdb$system_flag, 0) = 0
+                  AND g.rdb$generator_name NOT LIKE 'RDB$%'
+                ORDER BY g.rdb$generator_name
+                """
+            )
+            generators = [
+                {"name": (g or "").strip(), "initial_value": init}
+                for g, init in gen_rows
+                if (g or "").strip()
+            ]
+        except Exception as exc:
+            warnings.append(f"Generators: {exc}")
 
         # --- Exceptions ----------------------------------------------------
-        exc_rows = rows(
-            """
-            SELECT e.rdb$exception_name, e.rdb$exception_message
-            FROM rdb$exceptions e
-            WHERE COALESCE(e.rdb$system_flag, 0) = 0
-            ORDER BY e.rdb$exception_name
-            """
-        )
-        exceptions = [
-            {"name": (n or "").strip(), "message": (m.strip() if isinstance(m, str) else None)}
-            for n, m in exc_rows
-            if (n or "").strip()
-        ]
+        # Catatan: kolom pesan di RDB$EXCEPTIONS bernama RDB$MESSAGE
+        # (bukan RDB$EXCEPTION_MESSAGE).
+        exceptions: list[dict[str, Any]] = []
+        try:
+            exc_rows = rows(
+                """
+                SELECT e.rdb$exception_name, e.rdb$message
+                FROM rdb$exceptions e
+                WHERE COALESCE(e.rdb$system_flag, 0) = 0
+                ORDER BY e.rdb$exception_name
+                """
+            )
+            exceptions = [
+                {"name": (n or "").strip(), "message": (m.strip() if isinstance(m, str) else None)}
+                for n, m in exc_rows
+                if (n or "").strip()
+            ]
+        except Exception as exc:
+            warnings.append(f"Exceptions: {exc}")
 
         # --- Domains (user-defined) ---------------------------------------
-        dom_rows = rows(
-            """
-            SELECT d.rdb$field_name, f.rdb$field_type, f.rdb$field_length,
-                   f.rdb$null_flag, d.rdb$description
-            FROM rdb$fields d
-            JOIN rdb$fields f ON f.rdb$field_name = d.rdb$field_name
-            WHERE COALESCE(d.rdb$system_flag, 0) = 0
-            ORDER BY d.rdb$field_name
-            """
-        )
-        domains = [
-            {
-                "name": (n or "").strip(),
-                "type": _fb_type_name(t or 0),
-                "size": length,
-                "nullable": null_flag in (None, 0),
-                "description": (desc.strip() if isinstance(desc, str) else None),
-            }
-            for n, t, length, null_flag, desc in dom_rows
-            if (n or "").strip()
-        ]
+        domains: list[dict[str, Any]] = []
+        try:
+            dom_rows = rows(
+                """
+                SELECT d.rdb$field_name, d.rdb$field_type, d.rdb$field_length,
+                       d.rdb$null_flag, d.rdb$description
+                FROM rdb$fields d
+                WHERE COALESCE(d.rdb$system_flag, 0) = 0
+                ORDER BY d.rdb$field_name
+                """
+            )
+            domains = [
+                {
+                    "name": (n or "").strip(),
+                    "type": _fb_type_name(t or 0),
+                    "size": length,
+                    "nullable": null_flag in (None, 0),
+                    "description": (desc.strip() if isinstance(desc, str) else None),
+                }
+                for n, t, length, null_flag, desc in dom_rows
+                if (n or "").strip()
+            ]
+        except Exception as exc:
+            warnings.append(f"Domains: {exc}")
 
         all_objects = [
             {"name": t["name"], "type": "table"} for t in tables
@@ -438,6 +469,7 @@ def _scan_firebird(entry: dict[str, Any], include_sources: bool) -> dict[str, An
             "generators": generators,
             "exceptions": exceptions,
             "domains": domains,
+            "warnings": warnings,
             "discovered_tools": _suggest_tools(all_objects),
         }
     except Exception as exc:  # pragma: no cover - tergantung environment
