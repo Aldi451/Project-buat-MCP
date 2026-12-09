@@ -359,6 +359,10 @@ function renderScan(s) {
 
   let html = `<div class="schema-grid">${stats}</div>`;
   if (s.note) html += `<div class="hint">${esc(s.note)}</div>`;
+  if (s.warnings && s.warnings.length) {
+    html += `<div class="hint" style="background:#fef9c3;border-color:#fde047;color:#854d0e;">
+      <b>Sebagian bagian gagal dibaca</b> (scan tetap lanjut):<br>${s.warnings.map(w => "• " + esc(w)).join("<br>")}</div>`;
+  }
 
   html += objDetails("Tables", s.tables, {
     summary: o => `${esc(o.name)} <span style="color:#6b7280;font-weight:400">— ${o.column_count ?? (o.columns||[]).length} kolom${o.row_count != null ? `, ~${o.row_count} baris` : ""}</span>`,
