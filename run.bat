@@ -2,7 +2,7 @@
 
 echo.
 echo ================================================================
-echo  PowerFO Hotel System - Web Dashboard (Lokal Windows)
+echo  PowerFO Hotel System - Konsol Database & MCP (Lokal Windows)
 echo ================================================================
 echo.
 
@@ -53,9 +53,9 @@ echo [INFO] Menjalankan server di http://localhost:8850
 echo [INFO] Tekan Ctrl+C untuk berhenti.
 echo.
 echo ================================================================
-echo  LOGIN DEFAULT:
-echo    User ID : ADMIN
-echo    Password: pps88
+echo  KONSOL PENGATURAN DATABASE (tanpa login):
+echo    Buka http://localhost:8850 untuk kelola database
+echo    FO / POS / BO / custom + pindai skema.
 echo ================================================================
 echo.
 
