@@ -4,9 +4,18 @@ Designed to be modular and easy to extend/refine later via Antigravity CLI.
 
 Core capabilities:
 1. Tools     -> Availability check, 2-step safe booking & cancellation, check-in/out,
-                housekeeping status, occupancy report.
-2. Resources -> hotel://rooms, hotel://policies, hotel://booking/{booking_code}
-3. Prompts   -> front_desk_briefing
+                housekeeping status, occupancy report, department queries (FO/HK/AR/AP/GL/
+                POS/Inventory/Engineering/IT), glossary, troubleshoot, analyze, ERP execute.
+2. Database  -> Pengaturan database FO/POS/BO/custom (list/add/remove), pindai skema
+                (tabel, view, stored procedure, trigger, index, generator, ...), describe
+                tabel, dan query SQL baca-saja.
+3. Resources -> hotel://rooms, hotel://policies, hotel://booking/{booking_code},
+                db://list, db://{name}/schema, dll.
+4. Prompts   -> front_desk_briefing
+
+Server ini berjalan di atas protokol MCP standar (stdio / streamable-http) sehingga
+bisa terhubung ke AI model apa saja yang mendukung MCP (Claude, Cursor, Gemini CLI,
+Ollama, ChatGPT connectors, dll.) tanpa dependensi LLM tertentu.
 """
 
 from __future__ import annotations
@@ -53,6 +62,16 @@ from hotel_mcp.firebird_db import (
     discover_gdb_schema,
     query_gdb,
 )
+from hotel_mcp.db_registry import (
+    add_database as _registry_add_database,
+    list_databases as _registry_list_databases,
+    remove_database as _registry_remove_database,
+)
+from hotel_mcp.schema_scan import (
+    describe_database_table as _scan_describe_table,
+    run_read_query as _run_read_query,
+    scan_database_schema as _scan_database_schema,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -72,9 +91,13 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         description="Free, open-source SQLite-backed Hotel PMS MCP server.",
         version="0.1.0",
         instructions=(
-            "You are a hotel front-desk assistant. Always check availability first via "
-            "`check_availability` before calling `create_booking`. Never pass confirm=True "
-            "on `create_booking` or `cancel_booking` until the user explicitly confirms."
+            "You are a hotel front-desk assistant with read access to the hotel PMS "
+            "and to any configured databases (FO / POS / BO / custom). Workflow for "
+            "external databases: list_databases -> scan_database_schema -> "
+            "describe_database_table -> query_database (SELECT only). Always check "
+            "availability first via `check_availability` before calling "
+            "`create_booking`. Never pass confirm=True on `create_booking` or "
+            "`cancel_booking` until the user explicitly confirms."
         ),
     )
 
@@ -953,6 +976,155 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         }
 
     # ==================================================================
+    # 4. TOOLS — Pengaturan Database (FO / POS / BO / custom) + Pindai Skema
+    # ==================================================================
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="List Configured Databases",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def list_databases() -> dict[str, Any]:
+        """Daftar semua database yang terdaftar di pengaturan MCP.
+
+        Default berisi database FO (Front Office), POS, dan BO (Back Office);
+        user bisa menambah database custom lain via `add_database`.
+        Setiap entri menyertakan status: file_exists, driver_ready, ukuran file.
+        """
+        dbs = _registry_list_databases()
+        return {"ok": True, "count": len(dbs), "databases": dbs}
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Add / Update Database Setting",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def add_database(
+        name: str,
+        path: str,
+        db_type: str = "sqlite",
+        label: str = "",
+        user: str = "",
+        password: str = "",
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Daftarkan database baru (custom) ke pengaturan MCP, atau update yang sudah ada.
+
+        - `name`: id unik huruf kecil (contoh: "fo", "pos", "bo", "hr").
+        - `db_type`: "sqlite" atau "firebird".
+        - `path`: path file database (contoh: "./data/FO.gdb" atau "./data/hr.db").
+        - `overwrite`: set true untuk mengubah entri yang sudah ada.
+        Setelah terdaftar, gunakan `scan_database_schema` lalu `query_database`.
+        """
+        return {
+            "ok": True,
+            "database": _registry_add_database(
+                name=name,
+                db_type=db_type,
+                path=path,
+                label=label,
+                user=user,
+                password=password,
+                overwrite=overwrite,
+            ),
+            "hint": "Gunakan scan_database_schema untuk membaca tabel, SP, trigger, dll.",
+        }
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Remove Database Setting",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def remove_database(name: str) -> dict[str, Any]:
+        """Hapus satu database dari pengaturan MCP (file database TIDAK dihapus)."""
+        return {"ok": True, **_registry_remove_database(name)}
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Scan Database Schema (tables, SP, triggers, ...)",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def scan_database_schema(
+        database: str,
+        include_sources: bool = False,
+    ) -> dict[str, Any]:
+        """Pindai skema database terdaftar secara menyeluruh.
+
+        Membaca: tabel, kolom (tipe/nullable/default), view, stored procedures
+        (+ parameter), trigger, index, generator/sequence, exception, domain,
+        foreign key, estimasi jumlah baris, plus `discovered_tools` (saran tool
+        MCP untuk objek tersebut).
+
+        - `database`: nama dari `list_databases` (mis. "fo", "pos", "bo").
+        - `include_sources`: true = sertakan source/DDL prosedur & trigger.
+        """
+        return _scan_database_schema(database, include_sources=include_sources)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Describe One Table / View",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def describe_database_table(database: str, table: str) -> dict[str, Any]:
+        """Detail satu tabel/view: kolom lengkap, index, trigger terkait, dan jumlah baris."""
+        return _scan_describe_table(database, table)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Run Read-Only SQL Query on Database",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def query_database(
+        database: str,
+        sql: str,
+        params: str = "",
+        max_rows: int = 200,
+    ) -> dict[str, Any]:
+        """Jalankan SQL baca-saja (SELECT/WITH/PRAGMA/EXPLAIN) ke database terdaftar.
+
+        - `database`: nama dari `list_databases`.
+        - `sql`: satu perintah SELECT saja (menulis data ditolak).
+        - `params`: opsional, JSON array untuk parameter query (contoh: ["101"]).
+        - `max_rows`: batas baris hasil (maks 1000, default 200).
+        """
+        parsed_params: list[Any] | None = None
+        if params.strip():
+            try:
+                parsed = json.loads(params)
+                if not isinstance(parsed, list):
+                    raise ValueError("params harus JSON array")
+                parsed_params = parsed
+            except Exception:
+                return {
+                    "ok": False,
+                    "error": 'Parameter `params` harus berupa JSON array (contoh: ["101", 2026]).',
+                }
+        return _run_read_query(database, sql, parsed_params, max_rows=max_rows)
+
+    # ==================================================================
     # 2. RESOURCES — Read-only context via URIs
     # ==================================================================
     @mcp.resource(
@@ -1071,6 +1243,29 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
     )
     def get_audit_logs_resource() -> str:
         return json.dumps(storage.list_erp_audit_logs(), indent=2, ensure_ascii=False)
+
+    @mcp.resource(
+        "db://list",
+        name="database_list",
+        title="Configured Databases (FO / POS / BO / custom)",
+        description="JSON daftar database yang terdaftar di pengaturan MCP beserta status koneksi.",
+        mime_type="application/json",
+    )
+    def get_database_list_resource() -> str:
+        return json.dumps(_registry_list_databases(), indent=2, ensure_ascii=False)
+
+    @mcp.resource(
+        "db://{name}/schema",
+        name="database_schema",
+        title="Scanned Database Schema",
+        description=(
+            "Skema lengkap database terdaftar: tabel, kolom, view, stored procedure, "
+            "trigger, index, generator, exception, domain."
+        ),
+        mime_type="application/json",
+    )
+    def get_database_schema_resource(name: str) -> str:
+        return json.dumps(_scan_database_schema(name), indent=2, ensure_ascii=False)
 
     # ==================================================================
     # 3. PROMPTS — Reusable Front-Desk Prompt Template

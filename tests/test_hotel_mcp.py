@@ -142,9 +142,14 @@ def test_charges_and_invoice_calculation(tmp_path: Path) -> None:
     assert settled.balance_due == 0
 
 
-def test_guest_crm_and_web_dashboard(tmp_path: Path) -> None:
+def test_guest_crm_and_settings_console(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from starlette.testclient import TestClient
     from hotel_mcp.web import create_web_app
+    from hotel_mcp import db_registry
+
+    # Isolasi konfigurasi database ke direktori tes
+    cfg = tmp_path / "databases.json"
+    monkeypatch.setenv(db_registry.ENV_CONFIG_PATH, str(cfg))
 
     db_file = tmp_path / "hotel_web.db"
     db = HotelStorage(db_path=db_file)
@@ -157,19 +162,17 @@ def test_guest_crm_and_web_dashboard(tmp_path: Path) -> None:
     assert history.profiles[0].tier == "gold"
     assert history.total_bookings == 1
 
+    # Konsol web TANPA login: halaman utama + API pengaturan database
     client = TestClient(create_web_app(db_path=db_file))
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Pengaturan Database" in home.text
+    assert "/api/login" not in home.text  # fitur login sudah dihapus
 
-    # Login sebagai ADMIN / pps88 (dashboard & API kini dilindungi sesi)
-    client.post("/api/login", json={"userid": "ADMIN", "password": "pps88"})
-
-    assert client.get("/").status_code == 200
-    dash = client.get("/api/dashboard").json()
-    assert len(dash["rooms"]) == 6
-    assert dash["bookings"][0]["booking_code"] == b.booking_code
-
-    res = client.post("/api/action", json={"action": "check_in", "booking_code": b.booking_code})
-    assert res.status_code == 200
-    assert db.get_booking(b.booking_code).status == "checked_in"
+    dbs = client.get("/api/databases")
+    assert dbs.status_code == 200
+    names = {d["name"] for d in dbs.json()}
+    assert {"fo", "pos", "bo"}.issubset(names)  # database bawaan FO / POS / BO
 
 
 @pytest.mark.anyio
@@ -377,73 +380,109 @@ def test_powerfo_operations_and_night_audit(tmp_path: Path) -> None:
     assert storage.get_booking(b2.booking_code).status == "no_show"
 
 
-def test_powerfo_web_api(tmp_path: Path) -> None:
+def test_database_settings_and_schema_scan_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+
     from starlette.testclient import TestClient
     from hotel_mcp.web import create_web_app
+    from hotel_mcp import db_registry
 
-    app = create_web_app(db_path=tmp_path / "web_powerfo.db")
+    cfg = tmp_path / "databases.json"
+    monkeypatch.setenv(db_registry.ENV_CONFIG_PATH, str(cfg))
+
+    # Siapkan SQLite custom berisi tabel + view + trigger + index
+    custom_db = tmp_path / "custom.db"
+    conn = sqlite3.connect(custom_db)
+    conn.executescript(
+        """
+        CREATE TABLE staff (id INTEGER PRIMARY KEY, name TEXT NOT NULL, salary REAL DEFAULT 0);
+        CREATE INDEX idx_staff_name ON staff(name);
+        CREATE VIEW staff_view AS SELECT id, name FROM staff;
+        CREATE TRIGGER staff_ai AFTER INSERT ON staff BEGIN
+          SELECT 1;
+        END;
+        INSERT INTO staff (name, salary) VALUES ('Andi', 4500000), ('Sari', 5200000);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    app = create_web_app(db_path=tmp_path / "web_settings.db")
     client = TestClient(app)
 
-    # Login sebagai ADMIN / pps88 (end-point API kini dilindungi sesi)
-    client.post("/api/login", json={"userid": "ADMIN", "password": "pps88"})
+    # Database bawaan FO / POS / BO selalu terdaftar
+    dbs = client.get("/api/databases").json()
+    assert {d["name"] for d in dbs} >= {"fo", "pos", "bo"}
 
-    res = client.get("/api/powerfo")
-    assert res.status_code == 200
-    payload = res.json()
-    assert len(payload["rack"]["rooms"]) == 6
-    bdate = payload["business_date"]
-
-    from datetime import date, timedelta
-    d2 = (date.fromisoformat(bdate) + timedelta(days=2)).isoformat()
-
+    # Tambah database custom
     created = client.post(
-        "/api/bookings",
-        json={
-            "room_number": "201",
-            "guest_name": "Web Guest",
-            "check_in": bdate,
-            "check_out": d2,
-            "source": "walk_in",
-            "confirm": True,
-        },
+        "/api/databases",
+        json={"name": "hr", "type": "sqlite", "path": str(custom_db), "label": "Database HR"},
     )
     assert created.status_code == 200
-    code = created.json()["booking_code"]
+    assert created.json()["ok"] is True
 
-    req = client.post(
-        "/api/requests",
-        json={"room_number": "201", "description": "Extra pillow", "request_type": "guest_request"},
+    # Duplikat tanpa overwrite ditolak
+    dup = client.post(
+        "/api/databases",
+        json={"name": "hr", "type": "sqlite", "path": str(custom_db)},
     )
-    assert req.status_code == 200
+    assert dup.status_code == 400
 
-    audit = client.post("/api/night-audit", json={"mark_pending_arrivals_no_show": False, "notes": "OK"})
-    assert audit.status_code == 200
-    assert audit.json()["audit_date"] == bdate
+    # Pindai skema: tabel, view, trigger, index terbaca
+    scan = client.post("/api/databases/hr/scan", json={"include_sources": True})
+    assert scan.status_code == 200
+    payload = scan.json()
+    assert payload["ok"] is True
+    assert payload["totals"]["tables"] == 1
+    assert payload["totals"]["views"] == 1
+    assert payload["totals"]["triggers"] == 1
+    assert payload["totals"]["indexes"] >= 1
+    assert payload["tables"][0]["name"] == "staff"
+    assert {c["name"] for c in payload["tables"][0]["columns"]} >= {"id", "name", "salary"}
+    assert payload["triggers"][0]["name"] == "staff_ai"
+    assert payload["views"][0]["name"] == "staff_view"
+
+    # Describe satu tabel
+    desc = client.post("/api/databases/hr/describe", json={"table": "staff"})
+    assert desc.status_code == 200
+    assert desc.json()["object"]["column_count"] == 3
+
+    # Query baca-saja: SELECT diperbolehkan, tulis ditolak
+    q = client.post("/api/databases/hr/query", json={"sql": "SELECT name, salary FROM staff ORDER BY id"})
+    assert q.status_code == 200
+    qres = q.json()
+    assert qres["ok"] is True
+    assert qres["row_count"] == 2
+    assert qres["data"][0]["name"] == "Andi"
+
+    bad = client.post("/api/databases/hr/query", json={"sql": "DELETE FROM staff"})
+    assert bad.status_code == 400
+    assert "baca-saja" in bad.json()["error"]
+
+    # Hapus pengaturan database custom
+    removed = client.delete("/api/databases/hr")
+    assert removed.status_code == 200
+    assert all(d["name"] != "hr" for d in client.get("/api/databases").json())
 
 
-def test_agent_chat_reservation_with_confirmation(tmp_path: Path) -> None:
-    from starlette.testclient import TestClient
-    from hotel_mcp.web import create_web_app
+@pytest.mark.anyio
+async def test_agent_chat_reservation_with_confirmation(tmp_path: Path) -> None:
+    """Alur 2-step confirmation agent MCP (via run_agent_turn, tanpa web/login)."""
+    from hotel_mcp.agent import run_agent_turn
+    from hotel_mcp.db import HotelStorage
 
     db_file = tmp_path / "agent_powerfo.db"
-    app = create_web_app(db_path=db_file)
-    client = TestClient(app)
-
-    # Login sebagai ADMIN / pps88 (end-point agen dilindungi sesi)
-    client.post("/api/login", json={"userid": "ADMIN", "password": "pps88"})
+    HotelStorage(db_path=db_file).ensure_initialized()
 
     # Step 1: Natural language request -> MCP agent returns 2-step preview + confirmation card
-    step1 = client.post(
-        "/api/agent",
-        json={
-            "message": (
-                "buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam "
-                "di kamar deluxe harga kamar 350k sudah include breakfast"
-            )
-        },
+    d1 = await run_agent_turn(
+        message=(
+            "buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam "
+            "di kamar deluxe harga kamar 350k sudah include breakfast"
+        ),
+        db_path=db_file,
     )
-    assert step1.status_code == 200
-    d1 = step1.json()
     assert d1["pending_action"] is not None
     assert d1["pending_action"]["kind"] == "create_booking"
     summary = d1["pending_action"]["summary"]
@@ -454,25 +493,20 @@ def test_agent_chat_reservation_with_confirmation(tmp_path: Path) -> None:
     assert [t["tool"] for t in d1["trace"]] == ["check_availability", "create_booking"]
 
     # Step 2: User confirms -> MCP agent commits booking + breakfast included folio item
-    step2 = client.post(
-        "/api/agent",
-        json={
-            "message": "ya, konfirmasi",
-            "pending_action": d1["pending_action"],
-            "confirm_pending": True,
-        },
+    d2 = await run_agent_turn(
+        message="ya, konfirmasi",
+        db_path=db_file,
+        pending_action=d1["pending_action"],
+        confirm_pending=True,
     )
-    assert step2.status_code == 200
-    d2 = step2.json()
     assert d2["pending_action"] is None
-    assert d2["refresh_dashboard"] is True
     assert "HTL-1001" in d2["reply"]
     assert [t["tool"] for t in d2["trace"]] == ["create_booking", "add_charge"]
 
-    inv = client.get("/api/invoice/HTL-1001").json()
-    assert inv["guest_name"] == "Rifaldi Hidayat"
-    assert inv["room_subtotal"] == 350_000
-    assert inv["charges"][0]["description"] == "Breakfast (Included in Room Rate)"
-    assert inv["charges"][0]["subtotal"] == 0
+    inv = HotelStorage(db_path=db_file).generate_invoice("HTL-1001")
+    assert inv.guest_name == "Rifaldi Hidayat"
+    assert inv.room_subtotal == 350_000
+    assert inv.charges[0].description == "Breakfast (Included in Room Rate)"
+    assert inv.charges[0].subtotal == 0
 
 

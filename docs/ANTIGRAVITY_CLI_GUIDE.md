@@ -25,19 +25,19 @@ Edit (atau buat jika belum ada) file `~/.gemini/config/mcp_config.json` dengan *
 
 Setelah menyimpan config:
 1. Jalankan ulang `agy` (atau restart penuh aplikasi Antigravity).
-2. Ketik `/mcp` di Antigravity CLI untuk memastikan `hotel-mcp` berstatus aktif dan **20 tools + 6 resources** (termasuk modul **PowerFO**) terdeteksi.
+2. Ketik `/mcp` di Antigravity CLI untuk memastikan `hotel-mcp` berstatus aktif dan **42 tools + 10 resources** (termasuk modul **PowerFO** + pengaturan database) terdeteksi.
 
 ---
 
-## 2. Jalankan PowerFO Web Front Office PMS (`hotel-web`)
+## 2. Jalankan Konsol Pengaturan Database (`hotel-web`)
 
-Jalankan dashboard web PowerFO yang membaca file SQLite yang sama (`./data/hotel.db`):
+Jalankan konsol web **tanpa login** untuk mengelola database FO / POS / BO / custom dan memindai skemanya:
 
 ```bash
-.venv/bin/hotel-web --port 8850 --db-path ./data/hotel.db
+.venv/bin/hotel-web --port 8850
 ```
 
-Buka `http://localhost:8850` di browser — 6 tab operasional PowerFO (**Room Rack & 7-Day Density Chart**, **Reservations & Walk-In**, **FO Cashier / Guest Folio**, **Housekeeping & Runner**, **Guest CRM**, dan **Night Audit End-of-Day**) langsung sinkron real-time dengan setiap aksi AI di Antigravity CLI!
+Buka `http://localhost:8850` di browser — daftar database + status, tambah/ubah/hapus database custom, **pindai skema** (tabel, view, stored procedure, trigger, index, generator), describe tabel, dan query baca-saja. Lewat MCP di Antigravity CLI, fitur yang sama tersedia sebagai tool `list_databases`, `scan_database_schema`, `query_database`, dll.
 
 ---
 
