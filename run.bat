@@ -49,16 +49,17 @@ echo [WARNING] Beberapa dependency mungkin gagal terinstall, coba lanjutkan anyw
 
 :run_server
 echo.
-echo [INFO] Menjalankan server di http://localhost:8850
+echo [INFO] Menjalankan konsol lokal di http://127.0.0.1:8850
 echo [INFO] Tekan Ctrl+C untuk berhenti.
 echo.
 echo ================================================================
 echo  KONSOL PENGATURAN DATABASE (tanpa login):
-echo    Buka http://localhost:8850 untuk kelola database
+echo    Buka http://127.0.0.1:8850 untuk kelola database
 echo    FO / POS / BO / custom + pindai skema.
+echo    Akses selain localhost memerlukan admin token.
 echo ================================================================
 echo.
 
-%PY% -m uvicorn hotel_mcp.web:create_web_app --factory --host 0.0.0.0 --port 8850
+%PY% -m hotel_mcp.web --local-admin --host 127.0.0.1 --port 8850
 
 pause

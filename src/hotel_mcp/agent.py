@@ -3,9 +3,7 @@
 Connects to `hotel-mcp` via `mcp.client.stdio.stdio_client` and supports:
 - Multi-turn conversation memory (`session_context`: remembers last booking/room/folio)
 - Optional OpenAI-compatible LLM (`HOTEL_LLM_BASE_URL` + `HOTEL_LLM_MODEL`)
-- Built-in free PowerPro ERP NLU covering all 10 departments (Q01–Q100) +
-  2-step confirmed reservations, check-in/out, extend stay, charges, payments,
-  housekeeping updates, and Night Audit.
+- Built-in free PowerPro ERP NLU covering read-only reporting and diagnostics.
 """
 
 from __future__ import annotations
@@ -23,6 +21,40 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from hotel_mcp.dataset_loader import CORE_INTENT_TO_MCP, match_dataset_prompt
+
+_WRITE_ACTION_RE = re.compile(
+    r"\b(buat(?:kan)?|bikin|create|tambahkan|tambah|catat|rekam|ubah|update|perbarui|"
+    r"hapus|delete|remove|cancel|batalkan|check[\s_-]?in|check[\s_-]?out|perpanjang|"
+    r"extend|tandai|mark|jalankan|run|submit|post|schedule|jadwalkan|log|assign|"
+    r"ajukan|siapkan)\b",
+    re.IGNORECASE,
+)
+_WRITE_ENTITY_RE = re.compile(
+    r"\b(booking|reservasi|reservation|payment|pembayaran|bayar|deposit|charge|biaya|"
+    r"housekeeping|kamar|room status|night audit|audit|ticket|tiket|work order|"
+    r"maintenance|purchase order|purchase request|inventory transfer|stock adjustment|"
+    r"transfer|jurnal|journal|invoice|stock|inventory|"
+    r"profil tamu|guest profile|database|guest request|room block|change request|"
+    r"permintaan|amenity|wake.?up call)\b",
+    re.IGNORECASE,
+)
+_REPORT_RE = re.compile(
+    r"\b(laporan|rekap|report|summary|ringkasan|analisis|statistik|daftar|list|"
+    r"troubleshooting|diagnostik|langkah)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_WRITE_ACTION_RE = re.compile(
+    r"\b(tambahkan|tambah|catat|rekam|ubah|update|perbarui|hapus|delete|remove|"
+    r"cancel|batalkan|check[\s_-]?in|check[\s_-]?out|perpanjang|extend|tandai|"
+    r"mark|jalankan|run|submit|post|schedule|jadwalkan|assign|ajukan|siapkan)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_write_request(message: str) -> bool:
+    if _REPORT_RE.search(message) and not _EXPLICIT_WRITE_ACTION_RE.search(message):
+        return False
+    return bool(_WRITE_ACTION_RE.search(message) and _WRITE_ENTITY_RE.search(message))
 
 
 def _rp(n: int | float) -> str:
@@ -583,6 +615,12 @@ async def _run_builtin_agent(
             "mode": mode,
         }
 
+    if _is_write_request(message):
+        return _ok(
+            "MCP ini hanya-baca, jadi saya tidak dapat membuat atau mengubah data hotel. "
+            "Saya bisa membantu membaca status, laporan, atau menyiapkan analisis SELECT."
+        )
+
     # --- 0. SECURITY GUARDRAILS (README.txt policy) ---
     if re.search(r"\b(select\s+.+\s+from|drop\s+table|delete\s+from|truncate\s+table|alter\s+table)\b", lower):
         return _ok("Akses SQL bebas ke database produksi ditolak demi keamanan. Silakan ajukan pertanyaan operasional dan saya akan memanggil MCP tool tervalidasi.")
@@ -1134,9 +1172,9 @@ async def _run_builtin_agent(
         return await _dispatch_dataset_match(ds_match)
 
     return _ok(
-        "Halo! Saya **PowerPro Enterprise AI Agent** yang terhubung ke **33 MCP Tools** (`hotel-mcp`). "
+        "Halo! Saya **PowerPro Enterprise AI Agent** yang terhubung ke tool laporan dan baca-saja (`hotel-mcp`). "
         "Kamu bisa tanya soal **FO/Reservasi, Housekeeping, OTA, AR, AP, General Ledger, POS F&B, Inventory, Engineering, IT Support, Glosarium 200 istilah, Troubleshooting, dan Analisis Manajemen** "
-        "— atau beri perintah langsung seperti *\"buatkan 1 reservation atas nama Rifaldi Hidayat untuk 1 malam di kamar deluxe harga kamar 350k sudah include breakfast\"*."
+        "— mode ini tidak membuat atau mengubah data."
     )
 
 
@@ -1150,6 +1188,17 @@ async def run_agent_turn(
     """Run one conversational/confirmation turn against `hotel-mcp` over real stdio MCP."""
     trace: list[dict[str, Any]] = []
     context: dict[str, Any] = dict(session_context or {})
+    if pending_action is not None or _is_write_request(message):
+        return {
+            "reply": (
+                "MCP ini hanya-baca, jadi saya tidak dapat membuat atau mengubah data hotel. "
+                "Saya bisa membantu membaca status, laporan, atau menyiapkan analisis SELECT."
+            ),
+            "pending_action": None,
+            "refresh_dashboard": False,
+            "trace": trace,
+            "context": context,
+        }
     server_params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "hotel_mcp.server", "--db-path", str(db_path)],

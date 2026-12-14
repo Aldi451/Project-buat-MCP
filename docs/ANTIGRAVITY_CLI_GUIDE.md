@@ -25,7 +25,9 @@ Edit (atau buat jika belum ada) file `~/.gemini/config/mcp_config.json` dengan *
 
 Setelah menyimpan config:
 1. Jalankan ulang `agy` (atau restart penuh aplikasi Antigravity).
-2. Ketik `/mcp` di Antigravity CLI untuk memastikan `hotel-mcp` berstatus aktif dan **42 tools + 10 resources** (termasuk modul **PowerFO** + pengaturan database) terdeteksi.
+2. Ketik `/mcp` di Antigravity CLI untuk memastikan `hotel-mcp` berstatus aktif dan **45 tools + 11 resources** (termasuk modul **PowerFO** + pengaturan database) terdeteksi.
+
+Semua tool tulis dinonaktifkan secara default. Aktifkan hanya tool yang diperlukan melalui allowlist server; status kamar FO juga memakai allowlist kamar dan kode status. Lihat bagian pengaturan database di `README.md`.
 
 ---
 
