@@ -620,6 +620,20 @@ Transport alternatif (HTTP):
 .venv/bin/hotel-mcp --transport streamable-http
 ```
 
+### (Opsional) Bot Telegram Agent Hotel
+
+Bot Telegram menjadi antarmuka percakapan untuk agent hotel dan memuat skill `hotel_agent_skills_bundle/SKILL.md` serta `03_system_prompt_agent.txt` pada jalur Gemini. Pasang dependensi dan set token bot dari BotFather melalui environment (jangan simpan token ke Git):
+
+```bash
+pip install -e ".[telegram]"
+export TELEGRAM_BOT_TOKEN="..."
+export HOTEL_MCP_DB_PATH="./data/hotel.db"
+export HOTEL_TELEGRAM_PROFILES_DB="./data/telegram_profiles.sqlite3"
+hotel-telegram-bot
+```
+
+Di Telegram gunakan `/register` untuk mengisi properti, nama, department, jabatan/peran, email opsional, dan zona waktu; `/me` untuk melihat profil, `/cancel` untuk membatalkan. User yang belum mendaftar diminta mendaftar dahulu. Profil dipisahkan berdasarkan Telegram user ID dan disimpan pada SQLite lokal. Jabatan/peran yang diketik user hanya konteks deklaratif, bukan autentikasi/RBAC; jangan gunakan pendaftaran ini untuk membuka data sensitif. Agent tetap tunduk pada tool dan batas akses MCP yang tersedia. `.env.example` mencantumkan seluruh variabel opsional.
+
 ### (Opsional) Agent AI bawaan dengan LLM
 
 `src/hotel_mcp/agent.py` menyediakan agent internal (`run_agent_turn`) yang bisa memakai Gemini API atau OpenAI-compatible LLM — ini **opsional** dan tidak diperlukan untuk memakai MCP server. MCP server sendiri berjalan tanpa API key.
