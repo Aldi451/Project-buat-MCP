@@ -2,10 +2,10 @@
 
 Project ini adalah **Hotel PMS (Property Management System)** berbasis **MCP (Model Context Protocol)** yang dibangun dengan **Python + Official MCP SDK (`mcp`)**. Ada 2 sisi:
 
-- **MCP Server** (`src/hotel_mcp/server.py`) — **42 tools + 10 resources**, bisa dipanggil AI client (Claude Desktop, Cursor, Gemini CLI, Ollama, ChatGPT connectors, dll.) lewat stdio / HTTP.
-- **Konsol Web** (`src/hotel_mcp/web.py`) — halaman **pengaturan database tanpa login**: daftar/tambah/hapus database (FO, POS, BO + custom), pindai skema, describe tabel, dan query baca-saja.
+- **MCP Server** (`src/hotel_mcp/server.py`) — tools dan resources baca-saja, bisa dipanggil AI client (Claude Desktop, Cursor, Gemini CLI, Ollama, ChatGPT connectors, dll.) lewat stdio / HTTP.
+- **Konsol Web** (`src/hotel_mcp/web.py`) — daftar database, pindai skema, describe tabel, dan query baca-saja; perubahan konfigurasi database memerlukan token admin.
 
-> **Fitur login sudah dihapus** — tidak ada lagi halaman login, sesi, dashboard, frontdesk, atau cashiering. Yang tersisa: **fitur MCP** dan **membaca database**.
+> Fitur login pengguna (sesi, dashboard, frontdesk, cashiering) sudah dihapus. Konsol lokal dapat mengubah konfigurasi tanpa token; akses remote tetap memerlukan bearer token admin.
 
 100% gratis, tanpa API key untuk MCP itu sendiri — server MCP berjalan di atas protokol standar sehingga **bisa dijalankan di AI model apa saja** yang mendukung MCP. SQLite bawaan sebagai database PMS. Konsol web stabil di port `8850`.
 
@@ -21,8 +21,8 @@ Project ini adalah **Hotel PMS (Property Management System)** berbasis **MCP (Mo
 6. [Struktur Proyek](#6-struktur-proyek)
 7. [Cara Install & Jalankan](#7-cara-install--jalankan)
 8. [Workflow Pengguna](#8-workflow-pengguna)
-9. [42 MCP Tools](#9-42-mcp-tools)
-10. [10 MCP Resources](#10-10-mcp-resources)
+9. [MCP Tools (Read-Only)](#9-mcp-tools-read-only)
+10. [MCP Resources](#10-mcp-resources)
 11. [API Endpoint Konsol Web](#11-api-endpoint-konsol-web)
 12. [Pengaturan Database (FO, POS, BO + Custom)](#12-pengaturan-database-fo-pos-bo--custom)
 13. [Testing](#13-testing)
@@ -41,9 +41,9 @@ Project ini adalah **Hotel PMS (Property Management System)** berbasis **MCP (Mo
 
 | Kemampuan | Fungsi | Di MCP server ini |
 |-----------|--------|-------------------|
-| **Tools** | Fungsi yang bisa dipanggil model (dengan input schema) | 42 tools (PMS, database, Firebird) |
-| **Resources** | Data read-only yang bisa dibaca via URI | 10 resources (`hotel://…`, `db://…`) |
-| **Prompts** | Template prompt siap pakai | 1 prompt (`front_desk_briefing`) |
+| **Tools** | Fungsi yang bisa dipanggil model (dengan input schema) | Tool laporan, PMS read-only, dan database |
+| **Resources** | Data read-only yang bisa dibaca via URI | Resources `hotel://…` dan `db://…` |
+| **Prompts** | Template prompt siap pakai | Briefing Front Desk, Financial Controller, GM, dan Owner |
 
 ### 1.2 Lifecycle koneksi (stdio)
 
@@ -56,7 +56,7 @@ Project ini adalah **Hotel PMS (Property Management System)** berbasis **MCP (Mo
         │         server balas: nama server, versi, capabilities
         ▼
 3. Discovery  →  tools/list, resources/list, prompts/list
-        │         client menerima 42 tools + 10 resources + 1 prompt
+        │         client menerima tools, resources, dan prompts baca-saja
         │         (besar input schema masing-masing tool)
         ▼
 4. Percakapan →  model memilih tool → tools/call {name, arguments}
@@ -73,8 +73,11 @@ Transport alternatif: `--transport streamable-http` — server berjalan sebagai 
 
 ### 1.3 Prinsip keamanan bawaan
 
-- **Aksi tulis berlapis 2 (2-step confirmation)**: `create_booking`, `cancel_booking`, `execute_erp_action` mengembalikan *preview* dulu (`confirm=false`), baru dieksekusi setelah `confirm=true`.
-- **SQL baca-saja**: `query_database` hanya menerima `SELECT / WITH / PRAGMA / EXPLAIN`, maksimal 1 perintah per panggilan — perintah tulis (`INSERT/UPDATE/DELETE/DROP`) ditolak server sebelum menyentuh database.
+- **MCP read-only**: tool yang membuat/mengubah/menghapus data atau konfigurasi tidak dipublikasikan melalui MCP.
+- **SQL SELECT saja**: query eksternal hanya menerima satu statement `SELECT`; `WITH`, `PRAGMA`, `EXPLAIN`, dan statement tulis ditolak.
+- **Konfigurasi database terpisah**: hanya konsol web yang dapat menambah/mengubah/menghapus koneksi, dengan bearer token admin.
+- **Definisi tool hanya di server**: MCP client dapat melihat dan memanggil tool, tetapi tidak dapat menambah atau mengubah implementasi tool; perubahan definisi memerlukan akses kode dan deployment server.
+- **Database hotel**: koneksi dapat dikelompokkan untuk Hotel A, Hotel B, Hotel C, atau nama hotel lain.
 - **Tanpa API key**: MCP server tidak butuh LLM/API key; API key hanya relevan untuk *agent internal opsional* (lihat §14).
 
 ---
@@ -89,13 +92,13 @@ Berikut alur data dari AI client hingga database (backend), **dari depan kebelak
         ▼
 ┌───────────────┐      MCP (stdio/HTTP)     ┌─────────────────────┐
 │   AI Host     │ ◄───────────────────────► │  MCP Server         │
-│ (JSON-RPC 2.0)│      42 tools             │  hotel_mcp.server   │
+│ (JSON-RPC 2.0)│   30 read-only tools      │  hotel_mcp.server   │
 └───────────────┘                           │  - PMS tools (33)   │
-                                            │  - Database (6)     │
+                                            │  - Database (7)     │
         │                                   │  - Firebird (3)     │
-        │  Buka http://localhost:8850       │  - 10 resources     │
+        │  Buka http://localhost:8850       │  - 13 resources     │
         ▼                                   └──────────┬──────────┘
-┌───────────────┐   REST (tanpa login)                 │
+┌───────────────┐   REST (write: admin token)         │
 │  Konsol Web   │ ◄──────────────────────┐             ▼
 │  / (settings) │                        │   ┌─────────────────────┐
 └───────────────┘                        │   │ db_registry +       │
@@ -114,12 +117,12 @@ Berikut alur data dari AI client hingga database (backend), **dari depan kebelak
 
 | Tahap | Apa yang terjadi | File / Komponen |
 |-------|------------------|-----------------|
-| **1. AI Client** | Model AI apa saja memanggil MCP tool via JSON-RPC (stdio / streamable-http) | `server.py` (`create_server`, 42 tools, 10 resources, 1 prompt) |
+| **1. AI Client** | Model AI apa saja memanggil MCP tool via JSON-RPC (stdio / streamable-http) | `server.py` (30 read-only tools, 13 resources, 4 prompts) |
 | **2. Routing tool** | Server menerima `tools/call`, validasi argumen (Pydantic), jalankan fungsi tool | `server.py` + `mcp` SDK |
-| **3. Pengaturan DB** | Daftar/tambah/hapus database FO, POS, BO, atau custom | `db_registry.py` → `data/databases.json` |
+| **3. Pengaturan DB** | Daftar database per hotel; tambah/ubah/hapus lewat konsol web admin | `db_registry.py` → `data/databases.json` |
 | **4. Pindai Skema** | Baca tabel, kolom, view, stored procedure, trigger, index, generator, dll. | `schema_scan.py` |
 | **5. Query Baca-Saja** | SQL SELECT terhadap database terdaftar (penulisan ditolak) | `schema_scan.run_read_query` |
-| **6. Konsol Web** | UI tanpa login untuk langkah 3–5 di browser (jalur REST paralel, modul sama) | `web.py` (Starlette, port 8850) |
+| **6. Konsol Web** | UI baca; perubahan database memerlukan token admin (jalur REST paralel, modul sama) | `web.py` (Starlette, port 8850) |
 | **7. Storage PMS** | Booking, invoice, charge, payment, housekeeping, AR/AP/GL, POS, inventory, ERP | `db.py` (`HotelStorage`) |
 | **8. Database** | `hotel.db` (SQLite PMS) dibuat otomatis; database external menunggu path diatur user | `./data/` |
 
@@ -131,7 +134,7 @@ Berikut alur data dari AI client hingga database (backend), **dari depan kebelak
         │                                      │
         └──────────────┬───────────────────────┘
                        ▼
-        Modul yang sama, tanpa login:
+        Modul yang sama; perubahan perlu otorisasi:
    ┌────────────────────────────────────────────────┐
    │  db_registry.py   — daftar/tambah/hapus DB     │
    │  schema_scan.py   — pindai skema / describe /  │
@@ -160,9 +163,9 @@ Karena kedua jalur memanggil modul yang sama, data yang dilihat AI dan yang dili
 ### 3.2 Registry Database — `src/hotel_mcp/db_registry.py`
 
 - Menyimpan daftar database yang **boleh dibaca** MCP di `./data/databases.json` (override: env `HOTEL_MCP_DB_CONFIG`).
-- Saat file belum ada, otomatis dibuat dengan 3 default: **`fo`**, **`pos`**, **`bo`**.
-- Fungsi: `load_databases`, `list_databases` (+ status), `add_database` (validasi nama/tipe/path, bisa overwrite), `remove_database`, `get_database`, `database_status` (file ada? driver siap? ukuran?).
-- Tipe didukung: **`sqlite`** (bawaan Python) dan **`firebird`** (driver `fdb`, opsional).
+- Saat file belum ada, otomatis dibuat dengan 3 default: **`fo`**, **`pos`**, **`bo`**. Setiap database dapat diberi nama hotel/grup.
+- Fungsi: `load_databases`, `list_databases` (+ status), `add_database` / `remove_database` untuk konsol web admin, `get_database`, `database_status` (file/DSN dan driver siap?).
+- Tipe didukung: **`sqlite`** (bawaan Python) dan **`firebird`** (driver `fdb`, opsional), termasuk Firebird DSN remote.
 
 ### 3.3 Pindai Skema — `src/hotel_mcp/schema_scan.py`
 
@@ -186,8 +189,8 @@ Hasilnya juga memuat **`discovered_tools`** — saran nama tool MCP per objek (m
 
 ```text
 SQL masuk
-  → strip komentar, cek keyword pertama (harus SELECT/WITH/PRAGMA/EXPLAIN)
-  → tolak bila ada ';' kedua (hanya 1 perintah)
+  → strip komentar, validasi satu statement SELECT
+  → tolak statement selain SELECT dan query majemuk
   → buka koneksi read-only (sqlite: file:...?mode=ro)
   → eksekusi dengan params JSON array
   → potong hasil ke max_rows (default 200, maks 1000)
@@ -201,14 +204,14 @@ SQL masuk
 
 ### 3.6 Konsol Web — `src/hotel_mcp/web.py`
 
-- Starlette + uvicorn, **tanpa autentikasi sama sekali** (sesi/login sudah dihapus).
+- Starlette + uvicorn. Konsol mode lokal dapat mengubah database tanpa token hanya dari loopback; akses remote tetap dilindungi `HOTEL_MCP_ADMIN_TOKEN`.
 - Satu halaman HTML (`/`) memanggil REST `/api/databases…` — modul yang sama dengan MCP (`db_registry` + `schema_scan`).
-- Endpoint-nya juga aman: hanya method yang terdaftar (GET/POST/DELETE) yang ada; tidak ada endpoint lama yang tersisa.
+- Token dikirim di header `Authorization: Bearer ...` dan hanya disimpan sementara di memori halaman browser.
 
 ### 3.7 Agent Internal (opsional) — `src/hotel_mcp/agent.py`
 
 - `run_agent_turn()` = agen siap pakai yang **membuka sesi MCP stdio sendiri** ke `hotel-mcp`, lalu merutekan bahasa Indonesia ke tool yang tepat (dataset 1100 record + guardrails).
-- Untuk aksi tulis: menghasilkan **preview + permintaan konfirmasi 2 langkah**, baru commit setelah "ya, konfirmasi".
+- Aksi tulis operasional tidak tersedia melalui MCP.
 - **Opsional** — tidak diperlukan untuk memakai MCP server; MCP server tetap jalan tanpa LLM.
 
 ---
@@ -232,19 +235,15 @@ tools/call → check_availability {check_in: "2026-12-24", check_out: "2026-12-2
    ▼ AI merangkum: "Tersedia 6 kamar, mulai Rp 450.000/malam ..."
 ```
 
-### 4.2 Buat reservasi (tulis — 2 step)
+### 4.2 Buat laporan per peran
 
 ```text
-Pengguna : "Buatkan booking kamar 301 a.n. Tari Putri 24-26 Des"
+Pengguna : "Buat laporan Owner Hotel A bulan ini"
    │
-   ▼ Step 1 — create_booking { ..., confirm: false }
-   │          server validasi kamar, kapasitas, bentrok → PREVIEW saja, DB tidak berubah
-   ▼ AI menampilkan preview + estimasi harga, menunggu konfirmasi
-Pengguna : "Ya, konfirmasi"
-   │
-   ▼ Step 2 — create_booking { ..., confirm: true }
-   │          server commit atomik → { booking_code: "HTL-1001" }
-   ▼ AI: "Booking HTL-1001 berhasil ..."
+   ▼ pilih prompt owner_report + hotel, database, periode
+   ▼ AI menggunakan scan_database_schema → describe_database_table → query_database
+   │  (satu SELECT per query; sumber, asumsi, dan data yang tidak tersedia dicatat)
+   ▼ AI menyajikan ringkasan strategis, risiko, dan keputusan yang diperlukan
 ```
 
 ### 4.3 Pindai skema database POS (baca skema)
@@ -268,13 +267,13 @@ Pengguna : "Pindai skema database POS, tampilkan SP dan trigger-nya"
 Pengguna : "Tampilkan 5 transaksi POS terakhir"
    │
    ▼ tools/call → query_database {database: "pos", sql: "SELECT * FROM transaksi ...", max_rows: 5}
-   │              server: keyword check → SELECT ✓, 1 perintah ✓, koneksi mode=ro ✓
+   │              server: validasi satu statement SELECT ✓, koneksi mode=ro ✓
    ▼ balasan JSON: {columns, row_count: 5, data: [...]}
    ▼ AI menyajikan tabel hasilnya
 
 Pengguna : "Hapus semua transaksi kemarin"
    ▼ query_database {sql: "DELETE FROM transaksi ..."}
-   ▼ server MENOLAK: "Hanya SQL baca-saja yang diizinkan ..."  ← aman
+   ▼ server MENOLAK: "Hanya perintah SELECT yang diizinkan."  ← aman
 ```
 
 ### 4.5 Lewat konsol web (tanpa AI)
@@ -282,7 +281,7 @@ Pengguna : "Hapus semua transaksi kemarin"
 ```text
 Buka http://localhost:8850
   → Daftar database (FO/POS/BO + custom) + status file/driver
-  → Tambah database custom (nama, tipe, path) → POST /api/databases
+  → Tambah koneksi hotel (hotel, nama database, tipe, path/DSN) → POST /api/databases
   → "Pindai Sekarang" → POST /api/databases/{name}/scan → tabel/SP/trigger tampil
   → Kotak SQL → POST /api/databases/{name}/query → hasil tabel di browser
 ```
@@ -293,16 +292,16 @@ Buka http://localhost:8850
 
 | Komponen | Isi |
 |----------|-----|
-| **MCP Server** | 42 tools: 33 tools PMS (10 departemen PowerFO) + 6 tools pengaturan/pindai database + 3 tools Firebird |
-| **MCP Resources** | 10 resource read-only via URI (rooms, policies, booking, invoice, room rack, night audits, glossary, audit logs, `db://list`, `db://{name}/schema`) |
-| **Pengaturan Database** | Default **FO, POS, BO**; user bisa tambah **custom** (sqlite/firebird), ubah, hapus — via web atau MCP tool |
+| **MCP Server** | 30 tools read-only (PMS, laporan, database, Firebird) |
+| **MCP Resources** | 13 resources read-only via URI, termasuk FO rooms dan skema database spesifik hotel |
+| **Pengaturan Database** | Database dapat dikelompokkan per hotel; tambah/ubah/hapus (sqlite/firebird) melalui web admin |
 | **Pindai Skema** | Membaca tabel, kolom, view, **stored procedure (+ parameter)**, **trigger**, index, generator, exception, domain, foreign key, estimasi baris |
-| **Konsol Web** | Halaman `/` tanpa login: kelola database, pindai skema, describe tabel, query baca-saja |
-| **Agent AI** | `run_agent_turn` dengan dataset routing, guardrails, dan 2-step confirmation untuk aksi write (opsional, tidak wajib untuk MCP) |
+| **Konsol Web** | Halaman `/`: baca/pindai; perubahan database perlu token admin |
+| **Agent AI** | `run_agent_turn` (opsional); MCP server tidak menyediakan aksi tulis |
 | **Database PMS** | SQLite PMS (`db.py`, `HotelStorage`) — semua metode query/mutasi |
 | **Dataset** | `src/hotel_mcp/datasets/hotel_mcp_dataset_1100.jsonl` (1100 record) |
 | **Tests** | 14 tes (`pytest`) — semua lolos |
-| **Runner Windows** | `run.bat` — tanpa venv, install langsung ke system Python, port 8850 |
+| **Runner Windows** | `run.bat` — memakai `.venv`, menyiapkan web dependencies bila perlu, port 8850 |
 
 ---
 
@@ -315,15 +314,15 @@ Project-buat-MCP/
 ├── .gitignore
 ├── .env.example            # Env OPSIONAL (agent internal saja — MCP server tanpa API key)
 ├── pyproject.toml          # Packaging + entry point (hotel-mcp, hotel-web)
-├── run.bat                 # Windows: jalankan konsol web di port 8850 (system Python, no venv)
+├── run.bat                 # Windows: jalankan konsol web di port 8850 (.venv)
 ├── src/hotel_mcp/
 │   ├── __init__.py
-│   ├── server.py           # MCP server: 42 tools + 10 resources + 1 prompt
-│   ├── web.py              # Konsol pengaturan database (TANPA login)
+│   ├── server.py           # MCP server: 30 read-only tools + 13 resources + 4 prompts
+│   ├── web.py              # Konsol pengaturan database (perubahan admin-only)
 │   ├── db_registry.py      # Pengaturan database: FO/POS/BO + custom (data/databases.json)
 │   ├── schema_scan.py      # Pindai skema: tabel, SP, trigger, index, generator, ...
 │   ├── db.py               # HotelStorage SQLite PMS (semua metode query/mutasi)
-│   ├── agent.py            # run_agent_turn, dataset routing, guardrails, 2-step confirm
+│   ├── agent.py            # run_agent_turn, dataset routing, read-only guardrails
 │   ├── dataset_loader.py   # Loader dataset JSONL
 │   ├── firebird_db.py      # Modul Firebird (.gdb/.fb)
 │   ├── powerpro_erp.py     # Modul ERP eksekusi
@@ -343,40 +342,40 @@ Project-buat-MCP/
 
 ## 7. Cara Install & Jalankan (Windows / Lokal)
 
-Pakai `run.bat` (termudah, tanpa venv, install langsung ke system Python):
+Pakai `run.bat` (termudah; konsol dijalankan dari virtualenv project):
 
 ```bash
 # Clone repo
 git clone https://github.com/Aldi451/Project-buat-MCP.git
 cd Project-buat-MCP
 
+# Buat virtualenv satu kali
+py -m venv .venv
+
 # Jalankan di Windows
 run.bat
 ```
 
 `run.bat` akan:
-1. Cek Python ada di PATH (`python` atau `python3`)
-2. Install `starlette`, `uvicorn`, `mcp>=2.0.0`, `pydantic` ke system Python
-3. Install package secara editable (`pip install -e .`)
-4. Jalankan uvicorn di `http://0.0.0.0:8850` (konsol pengaturan database — **tanpa login**)
+1. Memakai Python dari `.venv\Scripts\python.exe`, bukan system Python
+2. Menyiapkan package dan web dependencies (`pip install -e ".[web]"`) bila konsol belum dapat diimpor
+3. Menjalankan konsol lokal di `http://127.0.0.1:8850`
 
 ### Atau jalan manual (macOS / Linux / terminal)
 
 ```bash
 # Buat venv (opsional tapi disarankan)
 python3 -m venv .venv
-.venv/bin/pip install --upgrade pip
-.venv/bin/pip install starlette uvicorn "mcp>=2.0.0" pydantic
-.venv/bin/pip install --no-deps -e .
+.venv/bin/pip install -e ".[web]"
 
-# Jalankan konsol web (pengaturan database, tanpa login)
-PYTHONPATH=src .venv/bin/python -m uvicorn hotel_mcp.web:create_web_app --factory --host 0.0.0.0 --port 8850
+# Jalankan konsol web lokal (tidak perlu token; loopback saja)
+PYTHONPATH=src .venv/bin/python -m hotel_mcp.web --local-admin --host 127.0.0.1 --port 8850
 
 # Atau jalankan MCP server langsung (stdio — untuk AI client)
 .venv/bin/hotel-mcp
 ```
 
-Buka browser: `http://localhost:8850` → langsung konsol pengaturan database.
+Buka browser: `http://127.0.0.1:8850` → konsol pengaturan database. Mode lokal dapat mengubah daftar tanpa token.
 
 > Untuk fitur Firebird (.gdb/.fb): `.venv/bin/pip install fdb`
 
@@ -386,13 +385,13 @@ Buka browser: `http://localhost:8850` → langsung konsol pengaturan database.
 
 ### 8.1 Konsol Pengaturan Database (`/`)
 
-Buka `http://localhost:8850` — tanpa login. Tersedia:
+Buka `http://127.0.0.1:8850`. Jika server dijalankan dengan `--local-admin`, pengaturan database bisa diubah tanpa token dari komputer yang sama. Tersedia:
 
-1. **Database Terdaftar** — default `fo`, `pos`, `bo` (Firebird, path `./data/FO.gdb` dll. — silakan ubah path-nya sesuai mesin Anda). Status tiap entry: file ada/tidak, driver siap/tidak, ukuran file.
-2. **Tambah / Ubah Database** — isi nama (id unik), label, tipe (`sqlite` / `firebird`), path file, dan kredensial firebird (opsional) → **Simpan**. Bisa juga **Ubah** entry yang sudah ada atau **Hapus** (file database tidak ikut terhapus).
+1. **Database Terdaftar** — koneksi dikelompokkan menurut Hotel A, Hotel B, Hotel C, atau nama hotel lain. Status tiap entry: file ada/tidak, driver siap/tidak, ukuran file; DSN remote ditandai terpisah.
+2. **Tambah / Ubah Database** — isi nama hotel, nama database (unik per hotel), label, tipe (`sqlite` / `firebird`), path file atau Firebird DSN, dan kredensial (opsional) → **Simpan**. Nama database yang sama boleh dipakai di hotel berbeda. File database tidak ikut terhapus saat entry dilepas.
 3. **Pindai Skema** — pilih database → hasilnya: jumlah tabel/view/kolom/procedure/trigger/index/generator/exception/domain, detail tiap objek (kolom, parameter SP, timing trigger, source DDL bila dicentang), plus saran MCP tool (`discovered_tools`).
 4. **Describe 1 Tabel** — kolom lengkap + index + trigger terkait satu tabel.
-5. **Query Baca-Saja** — hanya `SELECT / WITH / PRAGMA / EXPLAIN`, maksimal 1 perintah, hasil dibatasi 1000 baris.
+5. **Query Baca-Saja** — hanya satu statement `SELECT`, hasil dibatasi 1000 baris.
 
 ### 8.2 Lewat MCP (AI model apa saja)
 
@@ -401,58 +400,48 @@ Hubungkan MCP client ke `hotel-mcp` (lihat §14). Lewat MCP, AI Anda memakai too
 | Tool MCP | Fungsi |
 |----------|--------|
 | `list_databases` | Daftar database terdaftar + status koneksi |
-| `add_database` | Tambah / update database custom (nama, tipe, path, kredensial) |
-| `remove_database` | Hapus pengaturan database (file tidak dihapus) |
-| `scan_database_schema` | Pindai skema penuh: tabel, kolom, view, **SP + parameter**, **trigger**, index, generator, exception, domain, FK, estimasi baris |
-| `describe_database_table` | Detail satu tabel/view (kolom, index, trigger, jumlah baris) |
-| `query_database` | SQL baca-saja (SELECT/WITH/PRAGMA/EXPLAIN) dengan parameter JSON & batas baris |
+| `list_hotels` | Daftar hotel yang dikonfigurasi beserta nama database |
+| `scan_database_schema` | Pindai skema penuh; terima `hotel` untuk memilih database bernama sama |
+| `describe_database_table` | Detail satu tabel/view; terima `hotel` bila diperlukan |
+| `get_fo_business_date` | Baca tanggal hari operasional; pilih database dengan `database` + `hotel` |
+| `list_fo_rooms` | Baca daftar kamar live; pilih database dengan `database` + `hotel` |
+| `query_database` | SQL baca-saja (satu SELECT); terima `hotel` untuk memilih koneksi |
+
+Tiga prompt laporan tersedia: `financial_controller_report`, `general_manager_report`, dan `owner_report`. Ketiganya memakai P&L inti dan sumber GL/BO yang sama agar angka konsisten, tetapi meminta data modul secara berbeda: FC menelusuri FO/POS ke GL, trial balance, AR/AP, dan kontrol; GM menghubungkan FO/reservasi, Housekeeping, POS, BO/GL, Inventory, Engineering, IT/OTA ke hasil operasional dan tindakan; Owner merangkum BO/GL, FO/POS, AR/AP, persediaan, aset/maintenance, dan risiko teknologi yang material. Tool departemen internal membaca PMS yang diatur lewat `--db-path` (default-nya data demo); laporan hotel eksternal harus memakai database hotel terpilih melalui tool database read-only, tidak mencampur sumber. Prompt meminta AI memisahkan fakta, asumsi, dan data yang belum tersedia.
 
 Serta resource:
 
 | URI | Isi |
 |-----|-----|
 | `db://list` | JSON daftar database + status |
-| `db://{name}/schema` | Skema lengkap database terdaftar |
+| `db://{name}/schema` | Skema database jika nama tersebut hanya terdaftar sekali |
+| `db://{hotel}/{name}/schema` | Skema database spesifik hotel |
 
-Alur yang disarankan untuk AI: `list_databases` → `scan_database_schema` → `describe_database_table` → `query_database`. Untuk pertanyaan ringkasan/statistik (revenue, jumlah kamar terjual, tamu unik, okupansi), model memakai `analytics_hints` dari hasil scan sebagai peta kolom lalu menyusun SQL agregat (`SUM`/`COUNT`/`GROUP BY` periode) di `query_database`.
+Alur yang disarankan untuk AI: `list_hotels` → pilih hotel dan database → teruskan `hotel` beserta nama `database` ke `scan_database_schema`, `describe_database_table`, `get_fo_business_date`, `list_fo_rooms`, dan `query_database`. Bila nama database sama terdaftar di beberapa hotel, hotel wajib dipilih; lookup tanpa hotel akan melaporkan ambiguitas. Untuk tanggal FO relatif seperti "hari ini", panggil `get_fo_business_date` dengan identitas hotel dan database terpilih. Hasil query `FOLOSSFOUND` yang mencakup kolom `STATUS` juga berisi `STATUS_LABEL`: `O=Open`, `X=Cancel`, `D=Delivered`; kode aslinya tetap disertakan. Untuk pertanyaan ringkasan/statistik (revenue, jumlah kamar terjual, tamu unik, okupansi), model memakai `analytics_hints` dari hasil scan sebagai peta kolom lalu menyusun SQL agregat (`SUM`/`COUNT`/`GROUP BY` periode) di `query_database`.
 
 ### 8.3 Contoh prompt ke AI
 
 - *"Daftar database yang terdaftar di MCP."*
 - *"Pindai skema database POS, tampilkan semua stored procedure dan trigger-nya."*
 - *"Berapa kamar available 2026-12-24 s/d 2026-12-26?"* (tool PMS)
-- *"Buatkan reservation atas nama Rifaldi kamar 101 check-in 2026-12-08 check-out 2026-12-09"* (2-step confirmation)
+- *"Buat laporan Owner Hotel A bulan ini berdasarkan data FO dan BO, cantumkan sumber dan data yang belum tersedia."*
 
 ---
 
-## 9. 42 MCP Tools — Dari Depan ke Belakang
+## 9. MCP Tools (Read-Only)
 
-Dikelompokkan per departemen PowerFO (10 departemen) + utilitas umum + database.
+Dikelompokkan per departemen PowerFO + utilitas umum + database. Tool yang mengubah atau menghapus data tidak dipublikasikan.
 
 ### Front Office & OTA (Q01–Q35)
 | Tool | Fungsi |
 |------|--------|
 | `check_availability` | Cek ketersediaan kamar untuk tanggal tamu |
-| `create_booking` | Buat reservasi baru |
 | `get_booking` | Lihat detail booking berdasarkan kode |
 | `list_bookings` | Daftar semua booking |
-| `cancel_booking` | Batalkan booking (butuh `confirm=true`) |
-| `update_stay_status` | Ubah status inap (check-in, check-out, dll.) |
-| `extend_stay` | Perpanjang tanggal check-out |
-| `mark_no_show` | Tandai tamu tidak datang |
-| `upsert_guest_profile` | Simpan / update profil tamu |
 | `get_guest_history` | Riwayat tamu berdasarkan query |
 | `generate_invoice` | Buat invoice dari booking |
-| `add_charge` | Tambah extra charge ke folio |
-| `record_payment` | Catat pembayaran |
-| `run_night_audit` | Jalankan night audit harian |
 | `occupancy_report` | Laporan occupancy untuk tanggal tertentu |
 | `get_room_rack` | Snapshot rack kamar (7 hari default) |
-
-### Housekeeping (Q16–Q25)
-| Tool | Fungsi |
-|------|--------|
-| `update_room_housekeeping` | Update status kebersihan kamar (clean, dirty, inspected, dll.) |
 
 ### Accounting AR (Q36–Q45)
 | Tool | Fungsi |
@@ -495,16 +484,16 @@ Dikelompokkan per departemen PowerFO (10 departemen) + utilitas umum + database.
 | `glossary_lookup` | Cari istilah di glosarium (200 istilah) |
 | `troubleshoot_issue` | Diagnostik masalah |
 | `analyze_hotel_metrics` | Analisis metrik & KPI hotel |
-| `execute_erp_action` | Eksekusi aksi ERP (2-step confirmation + audit) |
 
 ### Pengaturan Database & Pindai Skema
 | Tool | Fungsi |
 |------|--------|
+| `list_hotels` | Daftar grup hotel dan database terdaftar |
 | `list_databases` | Daftar database terdaftar (FO/POS/BO/custom) + status |
-| `add_database` | Tambah / update database custom |
-| `remove_database` | Hapus pengaturan database |
 | `scan_database_schema` | Pindai skema penuh (tabel, SP, trigger, index, generator, ...) |
 | `describe_database_table` | Detail satu tabel/view |
+| `get_fo_business_date` | Baca tanggal operasional FO dari `FOSYSPARAM.FOSYSDATE` |
+| `list_fo_rooms` | Daftar kamar dan status live dari tabel `FOROOM` |
 | `query_database` | Query SQL baca-saja (SELECT only) |
 
 ### Firebird GDB (path bebas, di luar registry)
@@ -514,15 +503,17 @@ Dikelompokkan per departemen PowerFO (10 departemen) + utilitas umum + database.
 | `firebird_query` | Jalankan query SELECT terhadap file GDB |
 | `firebird_infer_tools` | Analisis skema → saran MCP tool |
 
-Total: **42 tools**.
+Total: **30 read-only tools**.
 
 ---
 
-## 10. 10 MCP Resources (Read-Only via URI)
+## 10. MCP Resources (Read-Only via URI)
 
 | URI | Isi |
 |-----|-----|
 | `hotel://rooms` | Daftar kamar |
+| `hotel://fo-rooms` | Daftar kamar PowerFO live, bila hanya ada satu database FO yang cocok |
+| `hotel://{hotel}/fo-rooms` | Daftar kamar PowerFO live untuk hotel tertentu |
 | `hotel://policies` | Kebijakan hotel |
 | `hotel://booking://{kode}` | Detail booking (template) |
 | `hotel://invoice://{kode}` | Detail invoice (template) |
@@ -531,26 +522,27 @@ Total: **42 tools**.
 | `hotel://glossary` | Istilah glosarium |
 | `hotel://audit-logs` | Log audit ERP |
 | `db://list` | Daftar database terdaftar + status |
-| `db://{name}/schema` | Skema lengkap database (template) |
+| `db://{name}/schema` | Skema database (template; ambigu jika nama dipakai beberapa kali) |
+| `db://{hotel}/{name}/schema` | Skema database untuk hotel tertentu |
 
 ---
 
-## 11. API Endpoint Konsol Web (REST, tanpa login)
+## 11. API Endpoint Konsol Web
 
 | Endpoint | Method | Fungsi |
 |----------|--------|--------|
 | `/` | GET | Konsol pengaturan database (HTML) |
-| `/api/databases` | GET | Daftar database + status |
-| `/api/databases` | POST | Tambah / update database (`overwrite: true` untuk update) |
-| `/api/databases/{name}` | DELETE | Hapus pengaturan database |
-| `/api/databases/{name}/status` | GET | Status satu database (file, driver, ukuran) |
-| `/api/databases/{name}/scan` | POST | Pindai skema (`{"include_sources": true/false}`) |
-| `/api/databases/{name}/describe` | POST | Detail satu tabel (`{"table": "..."}`) |
-| `/api/databases/{name}/query` | POST | Query baca-saja (`{"sql": "...", "params": [...], "max_rows": 200}`) |
+| `/api/databases` | GET | Daftar database + status (tanpa password) |
+| `/api/databases` | POST | Tambah / update database (`overwrite: true` untuk update; wajib bearer token admin) |
+| `/api/databases/{name}` | DELETE | Hapus pengaturan database (`?hotel=...` bila diperlukan; wajib bearer token admin) |
+| `/api/databases/{name}/status` | GET | Status satu database (`?hotel=...` bila diperlukan) |
+| `/api/databases/{name}/scan` | POST | Pindai skema (`{"hotel": "...", "include_sources": true/false}`) |
+| `/api/databases/{name}/describe` | POST | Detail satu tabel (`{"hotel": "...", "table": "..."}`) |
+| `/api/databases/{name}/query` | POST | Query baca-saja (`{"hotel": "...", "sql": "...", "params": [...], "max_rows": 200}`) |
 
 ---
 
-## 12. Pengaturan Database (FO, POS, BO + Custom)
+## 12. Pengaturan Database per Hotel
 
 File konfigurasi: `./data/databases.json` (override dengan env `HOTEL_MCP_DB_CONFIG`).
 
@@ -559,10 +551,11 @@ Format:
 ```json
 {
   "databases": [
-    {"name": "fo",  "label": "Database FO (Front Office)", "type": "firebird", "path": "./data/FO.gdb",  "user": "", "password": ""},
-    {"name": "pos", "label": "Database POS",               "type": "firebird", "path": "./data/POS.gdb", "user": "", "password": ""},
-    {"name": "bo",  "label": "Database BO (Back Office)",  "type": "firebird", "path": "./data/BO.gdb",  "user": "", "password": ""},
-    {"name": "hr",  "label": "Database HR (custom)",       "type": "sqlite",   "path": "./data/hr.db",   "user": "", "password": ""}
+    {"name": "fo", "hotel": "Hotel A", "label": "FO", "type": "firebird", "path": "./data/hotel_a/FO.gdb", "user": "", "password": ""},
+    {"name": "pos", "hotel": "Hotel A", "label": "POS", "type": "firebird", "path": "./data/hotel_a/POS.gdb", "user": "", "password": ""},
+    {"name": "fo", "hotel": "Hotel B", "label": "FO", "type": "firebird", "path": "db-hotel-b/3050:D:\\Data\\FO.GDB", "user": "", "password": ""},
+    {"name": "pos", "hotel": "Hotel B", "label": "POS", "type": "firebird", "path": "./data/hotel_b/POS.gdb", "user": "", "password": ""},
+    {"name": "fo", "hotel": "Hotel C", "label": "FO", "type": "firebird", "path": "./data/hotel_c/FO.gdb", "user": "", "password": ""}
   ]
 }
 ```
@@ -570,6 +563,16 @@ Format:
 - File belum ada → otomatis dibuat dengan default FO / POS / BO.
 - Tipe yang didukung: **sqlite** (bawaan Python) dan **firebird** (butuh `pip install fdb`).
 - Kredensial disimpan di file config ini (lokal) — jangan di-commit (sudah masuk `.gitignore` via `data/`).
+- Untuk mode lokal, jalankan `hotel-web --local-admin --host 127.0.0.1` (atau perintah Python di §7). Token tidak diperlukan dan bind ke loopback saja.
+- Untuk akses remote, jangan gunakan `--local-admin`; jalankan dengan `--host 0.0.0.0`, atur `HOTEL_MCP_ADMIN_TOKEN` minimal 32 karakter, dan akses API perubahan konfigurasi dengan bearer token melalui jalur/proxy yang aman. Jangan expose konsol tanpa HTTPS dan firewall.
+- MCP stdio tidak meminta bearer token dan mengandalkan kontrol akses akun/OS lokal. Batasi akses akun Windows yang dapat menjalankan server stdio atau mengubah environment konfigurasi.
+- Contoh konfigurasi sesi PowerShell (atur di environment service/host yang menjalankan server untuk pemakaian permanen):
+  ```powershell
+  $env:HOTEL_MCP_ADMIN_TOKEN = (python -c "import secrets; print(secrets.token_urlsafe(32))")
+  ```
+- `list_databases` tidak menampilkan password database. Saat mengubah entri, password kosong mempertahankan password tersimpan.
+- Untuk penggunaan online, jalankan konsol web dan MCP Streamable HTTP pada host yang sama atau storage konfigurasi yang sama. Pastikan host MCP dapat mengakses tiap database (path lokal/UNC, atau Firebird DSN remote); port publik harus berada di belakang HTTPS reverse proxy dan firewall. Jangan mengekspos HTTP tanpa proteksi. Penyediaan hosting/domain/sertifikat tidak dilakukan oleh repo ini.
+- Nama database harus unik di dalam satu hotel, tetapi nama seperti `fo` atau `pos` boleh dipakai lagi di hotel lain. Koneksi dipilih menggunakan pasangan hotel + nama database. Hotel A/B/C ditampilkan sebagai grup awal, tetapi koneksi database aktual perlu ditambahkan admin; `list_hotels` menandai grup yang belum punya koneksi. Semua klien yang terhubung ke endpoint MCP saat ini dapat melihat semua hotel terdaftar, jadi jangan gunakan endpoint bersama untuk tenant yang harus terisolasi tanpa menambahkan autentikasi dan pembatasan akses per hotel.
 
 ---
 
@@ -581,8 +584,7 @@ Semua tes menggunakan `pytest`:
 .venv/bin/pytest -q
 ```
 
-Hasil: **14 passed**.  
-Tes mencakup MCP server (stdio end-to-end), konsol web + API database, tool database & pindai skema via MCP, dataset 1100, dan agent 100 prompt.
+Tes mencakup MCP server (stdio end-to-end), query SELECT-only, prompt laporan per peran, koneksi database per hotel, konsol web, dan scan skema.
 
 ---
 
@@ -650,15 +652,15 @@ Install driver (opsional):
 .venv/bin/pip install fdb
 ```
 
-> Untuk pemakaian rutin, daftarkan GDB lewat `add_database` / konsol web agar bisa di-scan lengkap (termasuk **stored procedure & trigger**) via `scan_database_schema`.
+> Untuk pemakaian rutin, daftarkan GDB lewat konsol web agar bisa di-scan lengkap (termasuk **stored procedure & trigger**) via `scan_database_schema`.
 
 ---
 
 ## 16. Catatan Penting
 
-- Aksi yang mengubah data (create booking, cancel, charge, payment, ERP execute) melalui agent memakai **2-step confirmation** — agent akan minta konfirmasi sebelum dieksekusi.
-- `query_database` / endpoint `/query` **hanya SQL baca-saja** (SELECT/WITH/PRAGMA/EXPLAIN); perintah tulis ditolak.
-- Tidak ada lagi sesi login — konsol web terbuka di jaringan lokal. Jangan exposer port 8850 ke internet publik tanpa proteksi tambahan.
+- MCP hanya mengekspos operasi baca; perubahan data operasional tidak dapat dilakukan lewat MCP.
+- `query_database` / endpoint `/query` hanya menerima satu statement `SELECT`; operasi tulis ditolak.
+- Mode lokal konsol web (`--local-admin`) hanya mengizinkan perubahan dari loopback. Untuk akses jaringan, matikan mode tersebut dan gunakan bearer token admin; lindungi dengan HTTPS reverse proxy dan firewall.
 - Repo PowerFO asli (`https://github.com/Aldi451/PowerFO.git`) private (403), tidak bisa di-clone — referensi utama adalah `server.py` lokal.
 
 ---
