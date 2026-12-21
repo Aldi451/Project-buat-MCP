@@ -1,4 +1,0 @@
-[console_scripts]
-hotel-mcp = hotel_mcp.server:main
-hotel-web = hotel_mcp.web:main
-notes-mcp = notes_mcp.server:main

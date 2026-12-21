@@ -417,7 +417,7 @@ Serta resource:
 | `db://{name}/schema` | Skema database jika nama tersebut hanya terdaftar sekali |
 | `db://{hotel}/{name}/schema` | Skema database spesifik hotel |
 
-Alur yang disarankan untuk AI: `list_hotels` → pilih hotel dan database → teruskan `hotel` beserta nama `database` ke `scan_database_schema`, `describe_database_table`, `get_fo_business_date`, `list_fo_rooms`, dan `query_database`. Bila nama database sama terdaftar di beberapa hotel, hotel wajib dipilih; lookup tanpa hotel akan melaporkan ambiguitas. Untuk tanggal FO relatif seperti "hari ini", panggil `get_fo_business_date` dengan identitas hotel dan database terpilih. Hasil query `FOLOSSFOUND` yang mencakup kolom `STATUS` juga berisi `STATUS_LABEL`: `O=Open`, `X=Cancel`, `D=Delivered`; kode aslinya tetap disertakan. Untuk pertanyaan ringkasan/statistik (revenue, jumlah kamar terjual, tamu unik, okupansi), model memakai `analytics_hints` dari hasil scan sebagai peta kolom lalu menyusun SQL agregat (`SUM`/`COUNT`/`GROUP BY` periode) di `query_database`.
+Alur yang disarankan untuk AI: `list_hotels` → pilih hotel dan database → teruskan `hotel` beserta nama `database` ke `scan_database_schema`, `describe_database_table`, `get_fo_business_date`, `list_fo_rooms`, dan `query_database`. Bila nama database sama terdaftar di beberapa hotel, hotel wajib dipilih; lookup tanpa hotel akan melaporkan ambiguitas. Untuk tanggal FO relatif seperti "hari ini", panggil `get_fo_business_date` dengan identitas hotel dan database terpilih. Hasil query `FOLOSSFOUND` yang mencakup kolom `STATUS` juga berisi `STATUS_LABEL`: `O=Open`, `X=Cancel`, `D=Delivered`; kode aslinya tetap disertakan. Untuk pertanyaan ringkasan/statistik (revenue, jumlah kamar terjual, tamu unik, okupansi), model memakai `analytics_hints` dari hasil scan sebagai peta kolom lalu menyusun SQL agregat (`SUM`/`COUNT`/`GROUP BY` periode) di `query_database`. Untuk pertanyaan ringkasan (revenue, okupansi, pergerakan tamu), pakai tool laporan **`get_revenue_report` / `get_occupancy_report` dulu** (data teragregasi, auto-refresh); angka basi → `refresh_reports`; `query_database` untuk data mentah ad-hoc.
 
 ### 8.3 Contoh prompt ke AI
 
@@ -495,6 +495,15 @@ Dikelompokkan per departemen PowerFO + utilitas umum + database. Tool yang mengu
 | `get_fo_business_date` | Baca tanggal operasional FO dari `FOSYSPARAM.FOSYSDATE` |
 | `list_fo_rooms` | Daftar kamar dan status live dari tabel `FOROOM` |
 | `query_database` | Query SQL baca-saja (SELECT only) |
+
+### Laporan Teragregasi (report database — `reporting.py`)
+| Tool | Fungsi |
+|------|--------|
+| `get_occupancy_report` | Okupansi + arrivals/departures/in-house harian (auto-refresh, TTL 15 menit) |
+| `get_revenue_report` | Pendapatan teragregasi daily/weekly/monthly (room + extra) |
+| `refresh_reports` | Bangun ulang report dari sumber (pms + database terdaftar); gagal-satu-sumber = warning |
+
+Sumber laporan: **PMS SQLite** (`hotel.db`) + **database terdaftar** (FO/POS/BO/custom, best-effort dari skema terdeteksi). Hasil di `data/report.db` (override: env `HOTEL_MCP_REPORT_DB`). Untuk pertanyaan ringkasan, model memakai tool laporan **dulu** — `query_database` hanya untuk data mentah ad-hoc.
 
 ### Firebird GDB (path bebas, di luar registry)
 | Tool | Fungsi |

@@ -21,6 +21,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from hotel_mcp.dataset_loader import CORE_INTENT_TO_MCP, match_dataset_prompt
+from hotel_mcp.write_guard import mcp_writes_enabled
 
 _WRITE_ACTION_RE = re.compile(
     r"\b(buat(?:kan)?|bikin|create|tambahkan|tambah|catat|rekam|ubah|update|perbarui|"
@@ -637,7 +638,7 @@ async def _run_builtin_agent(
             "mode": mode,
         }
 
-    if _is_write_request(message):
+    if _is_write_request(message) and not mcp_writes_enabled():
         return _ok(
             "MCP ini hanya-baca, jadi saya tidak dapat membuat atau mengubah data hotel. "
             "Saya bisa membantu membaca status, laporan, atau menyiapkan analisis SELECT."
@@ -1210,7 +1211,9 @@ async def run_agent_turn(
     """Run one conversational/confirmation turn against `hotel-mcp` over real stdio MCP."""
     trace: list[dict[str, Any]] = []
     context: dict[str, Any] = dict(session_context or {})
-    if pending_action is not None or _is_write_request(message):
+    # Fail-closed sama seperti registrasi tool: tolak alur tulis hanya
+    # ketika HOTEL_MCP_WRITES_ENABLED tidak aktif (default produksi).
+    if (pending_action is not None or _is_write_request(message)) and not mcp_writes_enabled():
         return {
             "reply": (
                 "MCP ini hanya-baca, jadi saya tidak dapat membuat atau mengubah data hotel. "

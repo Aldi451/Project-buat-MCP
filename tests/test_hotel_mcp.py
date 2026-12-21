@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import WRITE_ENV
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
 from hotel_mcp.db import Booking, BookingPreview, HotelStorage
@@ -144,8 +145,9 @@ def test_charges_and_invoice_calculation(tmp_path: Path) -> None:
 
 def test_guest_crm_and_settings_console(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from starlette.testclient import TestClient
-    from hotel_mcp.web import create_web_app
+
     from hotel_mcp import db_registry
+    from hotel_mcp.web import create_web_app
 
     # Isolasi konfigurasi database ke direktori tes
     cfg = tmp_path / "databases.json"
@@ -181,6 +183,11 @@ async def test_hotel_mcp_stdio_end_to_end(tmp_path: Path) -> None:
     server_params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "hotel_mcp.server", "--db-path", str(db_file)],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "PYTHONPATH": str(Path(__file__).resolve().parent.parent / "src"),
+            **WRITE_ENV,
+        },
     )
 
     async with stdio_client(server_params) as (read_stream, write_stream):
@@ -384,8 +391,9 @@ def test_database_settings_and_schema_scan_api(tmp_path: Path, monkeypatch: pyte
     import sqlite3
 
     from starlette.testclient import TestClient
-    from hotel_mcp.web import create_web_app
+
     from hotel_mcp import db_registry
+    from hotel_mcp.web import create_web_app
 
     cfg = tmp_path / "databases.json"
     monkeypatch.setenv(db_registry.ENV_CONFIG_PATH, str(cfg))
@@ -408,7 +416,7 @@ def test_database_settings_and_schema_scan_api(tmp_path: Path, monkeypatch: pyte
     conn.close()
 
     app = create_web_app(db_path=tmp_path / "web_settings.db")
-    client = TestClient(app)
+    client = TestClient(app, client=("127.0.0.1", 50000))
 
     # Database bawaan FO / POS / BO selalu terdaftar
     dbs = client.get("/api/databases").json()
@@ -458,7 +466,7 @@ def test_database_settings_and_schema_scan_api(tmp_path: Path, monkeypatch: pyte
 
     bad = client.post("/api/databases/hr/query", json={"sql": "DELETE FROM staff"})
     assert bad.status_code == 400
-    assert "baca-saja" in bad.json()["error"]
+    assert "Hanya perintah SELECT" in bad.json()["error"]
 
     # Hapus pengaturan database custom
     removed = client.delete("/api/databases/hr")
