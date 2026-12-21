@@ -622,17 +622,44 @@ Transport alternatif (HTTP):
 
 ### (Opsional) Bot Telegram Agent Hotel
 
-Bot Telegram menjadi antarmuka percakapan untuk agent hotel dan memuat skill `hotel_agent_skills_bundle/SKILL.md` serta `03_system_prompt_agent.txt` pada jalur Gemini. Pasang dependensi dan set token bot dari BotFather melalui environment (jangan simpan token ke Git):
+Bot Telegram menjadi antarmuka percakapan untuk agent hotel. Bot memuat `SKILL.md`, `03_system_prompt_agent.txt`, serta skill domain dari `skill/hotel_agent_skills_bundle/`; jalur bundle dapat diubah dengan `HOTEL_AGENT_SKILLS_DIR`. Install optional dependencies:
 
 ```bash
 pip install -e ".[telegram]"
-export TELEGRAM_BOT_TOKEN="..."
-export HOTEL_MCP_DB_PATH="./data/hotel.db"
-export HOTEL_TELEGRAM_PROFILES_DB="./data/telegram_profiles.sqlite3"
+```
+
+Salin `.env.example` menjadi `.env`, lalu isi token BotFather. Bot dan konsol MCP memakai
+`HOTEL_TELEGRAM_PROFILES_DB` yang sama sehingga registrasi pending dapat disetujui admin
+langsung dari konsol MCP.
+
+Jalankan bot dari root project:
+
+```bash
 hotel-telegram-bot
 ```
 
-Di Telegram gunakan `/register` untuk mengisi properti, nama, department, jabatan/peran, email opsional, dan zona waktu; `/me` untuk melihat profil, `/cancel` untuk membatalkan. User yang belum mendaftar diminta mendaftar dahulu. Profil dipisahkan berdasarkan Telegram user ID dan disimpan pada SQLite lokal. Jabatan/peran yang diketik user hanya konteks deklaratif, bukan autentikasi/RBAC; jangan gunakan pendaftaran ini untuk membuka data sensitif. Agent tetap tunduk pada tool dan batas akses MCP yang tersedia. `.env.example` mencantumkan seluruh variabel opsional.
+Di Telegram:
+
+- `/id` menampilkan Telegram user ID yang tercantum pada registrasi pending.
+- `/register` memilih hotel dari registry MCP, lalu mengisi nama, department, jabatan/peran, email opsional, dan zona waktu.
+- `/me` melihat profil dan `/cancel` membatalkan proses registrasi.
+
+User hanya dapat menggunakan chat pribadi dan harus menyelesaikan `/register` lalu
+menunggu approval admin di konsol MCP. Registrasi pending tampil pada bagian
+"Registrasi Telegram Pending"; admin dapat memilih **Approve** atau **Tolak**.
+Setelah disetujui, bot membaca status tersebut langsung dari SQLite bersama dan
+mengaktifkan akses hotel tanpa restart. Setiap giliran agent memakai registry MCP
+sementara yang hanya berisi database hotel yang disetujui. Database SQLite PMS
+bawaan juga dipisahkan per hotel di `HOTEL_TELEGRAM_DB_DIR` (default
+`./data/telegram_hotels`); `HOTEL_MCP_DB_PATH` tetap untuk server MCP standalone.
+Profil dipisahkan berdasarkan Telegram user ID dan disimpan pada SQLite lokal.
+Jabatan/peran/department yang diisi user tetap konteks deklaratif, bukan RBAC;
+batas database diterapkan pada level hotel, bukan department.
+
+Registrasi dapat dipilih hanya dari hotel yang ada di registry MCP. Perubahan
+registry memerlukan restart bot agar daftar hotel terbaru dimuat. Token disimpan
+hanya di `.env` lokal dan jangan commit atau kirimkan ke chat. Semua permintaan
+agent tetap bersifat baca-saja.
 
 ### (Opsional) Agent AI bawaan dengan LLM
 
