@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import WRITE_ENV
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
 
@@ -55,6 +56,7 @@ async def test_database_tools_over_mcp(tmp_path: Path, monkeypatch: pytest.Monke
             "PATH": "/usr/bin:/bin",
             "PYTHONPATH": str(Path(__file__).resolve().parent.parent / "src"),
             "HOTEL_MCP_DB_CONFIG": str(cfg),
+            **WRITE_ENV,
         },
         cwd=str(tmp_path),
     )
@@ -115,7 +117,7 @@ async def test_database_tools_over_mcp(tmp_path: Path, monkeypatch: pytest.Monke
             )
             badres = json.loads(bad.content[0].text)
             assert badres["ok"] is False
-            assert "baca-saja" in badres["error"]
+            assert "Hanya perintah SELECT" in badres["error"]
 
             # add_database + remove_database lewat MCP
             added = await session.call_tool(

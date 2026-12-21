@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from conftest import WRITE_ENV
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -40,6 +41,11 @@ async def test_all_1100_dataset_records_over_mcp(tmp_path: Path) -> None:
     server_params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "hotel_mcp.server", "--db-path", str(db_file)],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "PYTHONPATH": str(Path(__file__).resolve().parent.parent / "src"),
+            **WRITE_ENV,
+        },
     )
 
     async with stdio_client(server_params) as (read_stream, write_stream):

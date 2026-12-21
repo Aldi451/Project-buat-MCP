@@ -58,26 +58,29 @@ from hotel_mcp.db import (
     RoomRackSnapshot,
     RoomType,
 )
-from hotel_mcp.fo_rooms import FoHousekeepingCode, update_fo_room_status as _update_fo_room_status
-
+from hotel_mcp.db_registry import DEFAULT_HOTELS
+from hotel_mcp.db_registry import add_database as _registry_add_database
+from hotel_mcp.db_registry import list_databases as _registry_list_databases
+from hotel_mcp.db_registry import remove_database as _registry_remove_database
 from hotel_mcp.firebird_db import (
     discover_gdb_schema,
     query_gdb,
 )
-from hotel_mcp.db_registry import (
-    DEFAULT_HOTELS,
-    add_database as _registry_add_database,
-    list_databases as _registry_list_databases,
-    remove_database as _registry_remove_database,
+from hotel_mcp.fo_rooms import FoHousekeepingCode
+from hotel_mcp.fo_rooms import update_fo_room_status as _update_fo_room_status
+from hotel_mcp.reporting import get_occupancy_report as _get_occupancy_report
+from hotel_mcp.reporting import get_revenue_report as _get_revenue_report
+from hotel_mcp.reporting import refresh_reports as _refresh_reports
+from hotel_mcp.schema_scan import describe_database_table as _scan_describe_table
+from hotel_mcp.schema_scan import get_fo_business_date as _get_fo_business_date
+from hotel_mcp.schema_scan import get_fo_room_list as _get_fo_room_list
+from hotel_mcp.schema_scan import run_read_query as _run_read_query
+from hotel_mcp.schema_scan import scan_database_schema as _scan_database_schema
+from hotel_mcp.write_guard import (
+    mcp_writes_enabled,
+    require_admin_authorization,
+    require_mcp_write_allowed,
 )
-from hotel_mcp.schema_scan import (
-    describe_database_table as _scan_describe_table,
-    get_fo_business_date as _get_fo_business_date,
-    get_fo_room_list as _get_fo_room_list,
-    run_read_query as _run_read_query,
-    scan_database_schema as _scan_database_schema,
-)
-from hotel_mcp.write_guard import require_admin_authorization, require_mcp_write_allowed
 
 logging.basicConfig(
     level=logging.INFO,
@@ -126,7 +129,12 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             "For live FO room lists, use list_fo_rooms (source FOROOM). "
             "When querying FO.FOLOSSFOUND, preserve STATUS and use the automatically "
             "provided STATUS_LABEL (O=Open, X=Cancel, D=Delivered). "
-            "Never infer missing figures; state source tables and date periods for reported values."
+            "Never infer missing figures; state source tables and date periods for reported values. "
+            "Report/summary questions (revenue, occupancy, arrivals/departures): call "
+            "`get_revenue_report` / `get_occupancy_report` FIRST — they return "
+            "pre-aggregated daily rows (auto-refreshed); use `refresh_reports` if "
+            "the numbers look stale; fall back to scan/query only for raw ad-hoc "
+            "data the reports do not cover."
         ),
     )
 
@@ -1320,6 +1328,82 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
 
     # ==================================================================
+    # 5. TOOLS — Laporan Teragregasi (report database)
+    # ==================================================================
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get Daily Occupancy & Guest Report",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_occupancy_report(
+        date_from: str = "",
+        date_to: str = "",
+        source: str = "",
+    ) -> dict[str, Any]:
+        """Laporan okupansi & pergerakan tamu HARIAN (sudah dirangkum — pakai ini dulu
+        untuk pertanyaan occupancy, kamar terisi, tamu tiba/berangkat/menginap).
+
+        - `date_from` / `date_to`: YYYY-MM-DD (kosongkan = semua data report).
+        - `source`: "pms" atau nama database terdaftar (kosong = semua sumber).
+        Mengembalikan per hari: total_rooms, occupied, occupancy_pct, arrivals,
+        departures, in_house + `generated_at` dan `warnings`. Data otomatis
+        di-refresh bila lebih lama dari TTL (default 15 menit).
+        """
+        return _get_occupancy_report(
+            date_from=date_from, date_to=date_to, source=source
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get Revenue Report (daily/weekly/monthly)",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_revenue_report(
+        period: str = "monthly",
+        date_from: str = "",
+        date_to: str = "",
+        source: str = "",
+    ) -> dict[str, Any]:
+        """Laporan pendapatan teragregasi (room + extra revenue) — pakai ini untuk
+        pertanyaan revenue/pendapatan/pemasukan per hari, minggu, atau bulan.
+
+        - `period`: "daily" | "weekly" | "monthly" (default monthly).
+        - `date_from` / `date_to`: YYYY-MM-DD (kosongkan = semua data report).
+        - `source`: "pms" atau nama database terdaftar (kosong = semua sumber).
+        Mengembalikan rows + totals (satuan mata uang database sumber).
+        """
+        return _get_revenue_report(
+            period=period, date_from=date_from, date_to=date_to, source=source
+        )
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Refresh Report Database",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def refresh_reports(sources: str = "auto") -> dict[str, Any]:
+        """Bangun ulang report database dari sumber data (PMS + database terdaftar).
+
+        - `sources`: "auto" (pms + semua database terdaftar), "pms", atau daftar
+          nama dipisah koma (contoh: "pms,fo,bo").
+        Kegagalan satu sumber dicatat di `warnings` tanpa menggagalkan sumber
+        lain. Panggil ini bila angka laporan terasa basi atau setelah data baru masuk.
+        """
+        return _refresh_reports(sources=sources)
+
+    # ==================================================================
     # 2. RESOURCES — Read-only context via URIs
     # ==================================================================
     @mcp.resource(
@@ -1603,25 +1687,28 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             }
         ]
 
-    for tool_name in (
-        "create_booking",
-        "cancel_booking",
-        "update_stay_status",
-        "update_room_housekeeping",
-        "add_charge",
-        "record_payment",
-        "upsert_guest_profile",
-        "extend_stay",
-        "mark_no_show",
-        "create_guest_request",
-        "update_guest_request",
-        "run_night_audit",
-        "execute_erp_action",
-        "add_database",
-        "remove_database",
-        "update_fo_room_status",
-    ):
-        mcp.remove_tool(tool_name)
+    # Fail-closed: sembunyikan tool tulis dari MCP kecuali diaktifkan eksplisit
+    # (HOTEL_MCP_WRITES_ENABLED=true + allowlist di HOTEL_MCP_ALLOWED_WRITE_TOOLS).
+    if not mcp_writes_enabled():
+        for tool_name in (
+            "create_booking",
+            "cancel_booking",
+            "update_stay_status",
+            "update_room_housekeeping",
+            "add_charge",
+            "record_payment",
+            "upsert_guest_profile",
+            "extend_stay",
+            "mark_no_show",
+            "create_guest_request",
+            "update_guest_request",
+            "run_night_audit",
+            "execute_erp_action",
+            "add_database",
+            "remove_database",
+            "update_fo_room_status",
+        ):
+            mcp.remove_tool(tool_name)
 
     return mcp
 

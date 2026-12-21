@@ -8,13 +8,18 @@ import os
 ADMIN_TOKEN_ENV = "HOTEL_MCP_ADMIN_TOKEN"
 
 
-def require_mcp_write_allowed(tool_name: str) -> None:
-    enabled = os.getenv("HOTEL_MCP_WRITES_ENABLED", "").strip().lower() in {
+def mcp_writes_enabled() -> bool:
+    """True bila tool tulis MCP diaktifkan eksplisit lewat environment."""
+    return os.getenv("HOTEL_MCP_WRITES_ENABLED", "").strip().lower() in {
         "1",
         "true",
         "yes",
         "on",
     }
+
+
+def require_mcp_write_allowed(tool_name: str) -> None:
+    enabled = mcp_writes_enabled()
     if not enabled:
         raise PermissionError(
             "MCP writes are disabled. Set HOTEL_MCP_WRITES_ENABLED=true "
