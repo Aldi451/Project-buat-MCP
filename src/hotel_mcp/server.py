@@ -3,15 +3,15 @@
 Designed to be modular and easy to extend/refine later via Antigravity CLI.
 
 Core capabilities:
-1. Tools     -> Availability check, 2-step safe booking & cancellation, check-in/out,
-                housekeeping status, occupancy report, department queries (FO/HK/AR/AP/GL/
-                POS/Inventory/Engineering/IT), glossary, troubleshoot, analyze, ERP execute.
-2. Database  -> Pengaturan database FO/POS/BO/custom (list/add/remove), pindai skema
-                (tabel, view, stored procedure, trigger, index, generator, ...), describe
-                tabel, dan query SQL baca-saja.
+1. Tools     -> Availability and PMS lookups, occupancy report, department queries
+                (FO/HK/AR/AP/GL/POS/Inventory/Engineering/IT), glossary, troubleshoot,
+                and analysis; only read-only tools are published.
+2. Database  -> Daftar database per hotel, pindai skema (tabel, view, stored procedure,
+                trigger, index, generator, ...), describe tabel, dan query SELECT.
 3. Resources -> hotel://rooms, hotel://policies, hotel://booking/{booking_code},
-                db://list, db://{name}/schema, dll.
-4. Prompts   -> front_desk_briefing
+                db://list, db://{name}/schema, db://{hotel}/{name}/schema, dll.
+4. Prompts   -> front_desk_briefing, financial_controller_report,
+                general_manager_report, owner_report
 
 Server ini berjalan di atas protokol MCP standar (stdio / streamable-http) sehingga
 bisa terhubung ke AI model apa saja yang mendukung MCP (Claude, Cursor, Gemini CLI,
@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
 
 from hotel_mcp.dataset_loader import load_dataset, lookup_glossary_terms
@@ -57,21 +58,26 @@ from hotel_mcp.db import (
     RoomRackSnapshot,
     RoomType,
 )
+from hotel_mcp.fo_rooms import FoHousekeepingCode, update_fo_room_status as _update_fo_room_status
 
 from hotel_mcp.firebird_db import (
     discover_gdb_schema,
     query_gdb,
 )
 from hotel_mcp.db_registry import (
+    DEFAULT_HOTELS,
     add_database as _registry_add_database,
     list_databases as _registry_list_databases,
     remove_database as _registry_remove_database,
 )
 from hotel_mcp.schema_scan import (
     describe_database_table as _scan_describe_table,
+    get_fo_business_date as _get_fo_business_date,
+    get_fo_room_list as _get_fo_room_list,
     run_read_query as _run_read_query,
     scan_database_schema as _scan_database_schema,
 )
+from hotel_mcp.write_guard import require_admin_authorization, require_mcp_write_allowed
 
 logging.basicConfig(
     level=logging.INFO,
@@ -81,6 +87,12 @@ logging.basicConfig(
 logger = logging.getLogger("hotel-mcp")
 
 
+def _require_mcp_tool_write_allowed(tool_name: str, ctx: Context) -> None:
+    require_mcp_write_allowed(tool_name)
+    if ctx.headers is not None:
+        require_admin_authorization(ctx.headers.get("authorization"))
+
+
 def create_server(db_path: str | Path | None = None) -> MCPServer:
     """Create and configure the Hotel Management MCPServer instance."""
     storage = HotelStorage(db_path=db_path)
@@ -88,22 +100,33 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
     mcp = MCPServer(
         name="hotel-mcp",
         title="Hotel Management (PMS) MCP Server",
-        description="Free, open-source SQLite-backed Hotel PMS MCP server.",
+        description="Read-only multi-hotel PMS and database MCP server.",
         version="0.1.0",
         instructions=(
-            "You are a hotel front-desk assistant with read access to the hotel PMS "
-            "and to any configured databases (FO / POS / BO / custom). Workflow for "
-            "external databases: list_databases -> scan_database_schema -> "
-            "describe_database_table -> query_database (SELECT only). Analytics/"
+            "You are a hotel reporting assistant with read-only access to configured "
+            "hotels and databases (FO / POS / BO / custom). Select a hotel with "
+            "list_hotels, then use its database names and pass the selected `hotel` "
+            "when the same database name exists in multiple hotels. Supply both "
+            "`database` and `hotel` to get_fo_business_date and list_fo_rooms. Workflow for "
+            "external databases: list_hotels -> list_databases -> scan_database_schema -> "
+            "describe_database_table -> query_database (SELECT only). All SQL tools accept "
+            "one SELECT statement; do not attempt writes. MCP tools cannot change hotel data "
+            "or database settings. Configure hotel connections only in the authenticated "
+            "web console. Analytics/"
             "summary questions (revenue, transactions, rooms sold, guest statistics, "
             "occupancy): treat scan_database_schema output as your data map — its "
             "tables/columns plus `analytics_hints` (money/date/status columns) show "
             "exactly where each figure lives; then compose aggregate SQL in "
             "query_database (COUNT/SUM/AVG, GROUP BY date periods, date ranges via "
             "`params`) and present the numbers with units and the period covered. "
-            "Always check availability first via `check_availability` before calling "
-            "`create_booking`. Never pass confirm=True on `create_booking` or "
-            "`cancel_booking` until the user explicitly confirms."
+            "For any question about the selected hotel's FO database that refers to "
+            "'today' or a relative date, call get_fo_business_date with that database and use "
+            "its business_date (from FOSYSPARAM.FOSYSDATE) in query_database; do "
+            "not substitute the computer date or the demo PMS business date. "
+            "For live FO room lists, use list_fo_rooms (source FOROOM). "
+            "When querying FO.FOLOSSFOUND, preserve STATUS and use the automatically "
+            "provided STATUS_LABEL (O=Open, X=Cancel, D=Delivered). "
+            "Never infer missing figures; state source tables and date periods for reported values."
         ),
     )
 
@@ -147,6 +170,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def create_booking(
+        ctx: Context,
         room_number: str,
         guest_name: str,
         check_in: str,
@@ -167,6 +191,8 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         Step 2 (confirm=True): only call after the user confirms the preview to atomically
         commit the booking and receive a `booking_code` (e.g. HTL-1001).
         """
+        if confirm:
+            _require_mcp_tool_write_allowed("create_booking", ctx)
         logger.info("create_booking room=%s confirm=%s", room_number, confirm)
         return storage.create_booking(
             room_number=room_number,
@@ -220,11 +246,17 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             open_world_hint=False,
         )
     )
-    def cancel_booking(booking_code: str, confirm: bool = False) -> dict[str, object]:
+    def cancel_booking(
+        ctx: Context,
+        booking_code: str,
+        confirm: bool = False,
+    ) -> dict[str, object]:
         """Cancel a confirmed or checked-in booking using 2-step confirmation.
 
         Call with confirm=False first to review booking details, then confirm=True after user approval.
         """
+        if confirm:
+            _require_mcp_tool_write_allowed("cancel_booking", ctx)
         return storage.cancel_booking(booking_code=booking_code, confirm=confirm)
 
     @mcp.tool(
@@ -237,6 +269,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def update_stay_status(
+        ctx: Context,
         booking_code: str,
         action: Literal["check_in", "check_out"],
     ) -> Booking:
@@ -245,6 +278,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         - 'check_in': requires booking status 'confirmed' and room housekeeping_status 'clean'.
         - 'check_out': marks booking 'checked_out' and automatically sets room to 'dirty'.
         """
+        _require_mcp_tool_write_allowed("update_stay_status", ctx)
         return storage.update_stay_status(booking_code=booking_code, action=action)
 
     @mcp.tool(
@@ -257,10 +291,12 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def update_room_housekeeping(
+        ctx: Context,
         room_number: str,
         housekeeping_status: HousekeepingStatus,
     ) -> Room:
         """Update a room's housekeeping status ('clean', 'dirty', or 'maintenance')."""
+        _require_mcp_tool_write_allowed("update_room_housekeeping", ctx)
         return storage.update_room_housekeeping(
             room_number=room_number,
             housekeeping_status=housekeeping_status,
@@ -289,6 +325,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def add_charge(
+        ctx: Context,
         booking_code: str,
         description: str,
         unit_price: int,
@@ -296,6 +333,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         category: ChargeCategory = "other",
     ) -> ChargeItem:
         """Add an extra charge (extra_bed, breakfast, laundry, minibar, late_checkout, other) to an active booking."""
+        _require_mcp_tool_write_allowed("add_charge", ctx)
         return storage.add_charge(
             booking_code=booking_code,
             description=description,
@@ -327,12 +365,14 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def record_payment(
+        ctx: Context,
         booking_code: str,
         amount: int,
         method: PaymentMethod = "transfer",
         note: str = "",
     ) -> PaymentRecord:
         """Record a down payment (DP) or settlement payment ('cash', 'transfer', 'qris', 'card') for a booking."""
+        _require_mcp_tool_write_allowed("record_payment", ctx)
         return storage.record_payment(
             booking_code=booking_code,
             amount=amount,
@@ -350,12 +390,14 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def upsert_guest_profile(
+        ctx: Context,
         name: str,
         phone: str,
         tier: GuestTier = "regular",
         preferences: str = "",
     ) -> GuestProfile:
         """Save or update a guest's VIP tier ('regular', 'silver', 'gold') and room preferences keyed by phone."""
+        _require_mcp_tool_write_allowed("upsert_guest_profile", ctx)
         return storage.upsert_guest_profile(
             name=name,
             phone=phone,
@@ -398,8 +440,9 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             open_world_hint=False,
         )
     )
-    def extend_stay(booking_code: str, new_check_out: str) -> Booking:
+    def extend_stay(ctx: Context, booking_code: str, new_check_out: str) -> Booking:
         """Extend an active reservation/stay to a later check-out date after verifying no room conflict."""
+        _require_mcp_tool_write_allowed("extend_stay", ctx)
         return storage.extend_stay(booking_code=booking_code, new_check_out=new_check_out)
 
     @mcp.tool(
@@ -411,8 +454,9 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             open_world_hint=False,
         )
     )
-    def mark_no_show(booking_code: str) -> Booking:
+    def mark_no_show(ctx: Context, booking_code: str) -> Booking:
         """Mark a confirmed booking as 'no_show' when the guest did not arrive."""
+        _require_mcp_tool_write_allowed("mark_no_show", ctx)
         return storage.mark_no_show(booking_code=booking_code)
 
     @mcp.tool(
@@ -425,6 +469,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def create_guest_request(
+        ctx: Context,
         room_number: str,
         description: str,
         request_type: RequestType = "guest_request",
@@ -432,6 +477,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         booking_code: str = "",
     ) -> GuestRequest:
         """Log a PowerFO Runner / Housekeeping / Maintenance / Lost & Found request for a room."""
+        _require_mcp_tool_write_allowed("create_guest_request", ctx)
         return storage.create_guest_request(
             room_number=room_number,
             description=description,
@@ -449,8 +495,13 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             open_world_hint=False,
         )
     )
-    def update_guest_request(request_id: int, status: RequestStatus) -> GuestRequest:
+    def update_guest_request(
+        ctx: Context,
+        request_id: int,
+        status: RequestStatus,
+    ) -> GuestRequest:
         """Update a guest request / work order status ('open', 'in_progress', or 'done')."""
+        _require_mcp_tool_write_allowed("update_guest_request", ctx)
         return storage.update_guest_request(request_id=request_id, status=status)
 
     @mcp.tool(
@@ -478,10 +529,12 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def run_night_audit(
+        ctx: Context,
         mark_pending_arrivals_no_show: bool = False,
         notes: str = "",
     ) -> NightAuditRecord:
         """Execute PowerFO Night Audit (End of Day): snapshot revenue/ADR/RevPAR and advance business_date +1 day."""
+        _require_mcp_tool_write_allowed("run_night_audit", ctx)
         return storage.run_night_audit(
             mark_pending_arrivals_no_show=mark_pending_arrivals_no_show,
             notes=notes,
@@ -853,6 +906,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def execute_erp_action(
+        ctx: Context,
         action_type: Literal[
             "create_support_ticket",
             "update_support_ticket",
@@ -887,6 +941,8 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         Step 1 (confirm=False): returns a preview + impact summary without writing to DB.
         Step 2 (confirm=True): commits the record and creates an `AUD-xxxx` audit log reference.
         """
+        if confirm:
+            _require_mcp_tool_write_allowed("execute_erp_action", ctx)
         return storage.execute_erp_action(
             action_type=action_type,
             entity_reference=entity_reference,
@@ -996,12 +1052,42 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
     def list_databases() -> dict[str, Any]:
         """Daftar semua database yang terdaftar di pengaturan MCP.
 
-        Default berisi database FO (Front Office), POS, dan BO (Back Office);
-        user bisa menambah database custom lain via `add_database`.
+        Tiap entri dapat dikelompokkan berdasarkan nama hotel (Hotel A/B/C, dll.).
         Setiap entri menyertakan status: file_exists, driver_ready, ukuran file.
         """
         dbs = _registry_list_databases()
         return {"ok": True, "count": len(dbs), "databases": dbs}
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="List Hotels and Their Databases",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def list_hotels() -> dict[str, Any]:
+        """Daftar hotel yang dikonfigurasi beserta nama database dan status koneksinya."""
+        groups: dict[str, list[dict[str, Any]]] = {hotel: [] for hotel in DEFAULT_HOTELS}
+        for db in _registry_list_databases():
+            hotel = str(db.get("hotel") or "Belum dikelompokkan")
+            groups.setdefault(hotel, []).append(
+                {
+                    "name": db["name"],
+                    "label": db["label"],
+                    "type": db["type"],
+                    "status": db["status"],
+                }
+            )
+        return {
+            "ok": True,
+            "count": len(groups),
+            "hotels": [
+                {"hotel": hotel, "databases": databases}
+                for hotel, databases in sorted(groups.items(), key=lambda item: item[0].casefold())
+            ],
+        }
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -1013,6 +1099,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         )
     )
     def add_database(
+        ctx: Context,
         name: str,
         path: str,
         db_type: str = "sqlite",
@@ -1020,6 +1107,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         user: str = "",
         password: str = "",
         overwrite: bool = False,
+        hotel: str = "",
     ) -> dict[str, Any]:
         """Daftarkan database baru (custom) ke pengaturan MCP, atau update yang sudah ada.
 
@@ -1027,8 +1115,11 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         - `db_type`: "sqlite" atau "firebird".
         - `path`: path file database (contoh: "./data/FO.gdb" atau "./data/hr.db").
         - `overwrite`: set true untuk mengubah entri yang sudah ada.
+        For HTTP requests, the admin bearer token is required. An empty password on overwrite
+        preserves the configured password; passwords are never returned by this tool.
         Setelah terdaftar, gunakan `scan_database_schema` lalu `query_database`.
         """
+        _require_mcp_tool_write_allowed("add_database", ctx)
         return {
             "ok": True,
             "database": _registry_add_database(
@@ -1039,6 +1130,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
                 user=user,
                 password=password,
                 overwrite=overwrite,
+                hotel=hotel,
             ),
             "hint": "Gunakan scan_database_schema untuk membaca tabel, SP, trigger, dll.",
         }
@@ -1052,9 +1144,15 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             open_world_hint=False,
         )
     )
-    def remove_database(name: str) -> dict[str, Any]:
-        """Hapus satu database dari pengaturan MCP (file database TIDAK dihapus)."""
-        return {"ok": True, **_registry_remove_database(name)}
+    def remove_database(
+        ctx: Context, name: str, hotel: str | None = None
+    ) -> dict[str, Any]:
+        """Hapus satu database dari pengaturan MCP (file database TIDAK dihapus).
+
+        For HTTP requests, the admin bearer token is required.
+        """
+        _require_mcp_tool_write_allowed("remove_database", ctx)
+        return {"ok": True, **_registry_remove_database(name, hotel)}
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -1068,6 +1166,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
     def scan_database_schema(
         database: str,
         include_sources: bool = False,
+        hotel: str | None = None,
     ) -> dict[str, Any]:
         """Pindai skema database terdaftar secara menyeluruh — peta data untuk model AI.
 
@@ -1083,9 +1182,12 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         lalu susun SQL agregat di `query_database`.
 
         - `database`: nama dari `list_databases` (mis. "fo", "pos", "bo").
+        - `hotel`: pilih hotel bila nama database dipakai bersama antarhotel.
         - `include_sources`: true = sertakan source/DDL prosedur & trigger.
         """
-        return _scan_database_schema(database, include_sources=include_sources)
+        return _scan_database_schema(
+            database, include_sources=include_sources, hotel=hotel
+        )
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -1096,13 +1198,69 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
             open_world_hint=False,
         )
     )
-    def describe_database_table(database: str, table: str) -> dict[str, Any]:
+    def describe_database_table(
+        database: str, table: str, hotel: str | None = None
+    ) -> dict[str, Any]:
         """Detail satu tabel/view: kolom lengkap, index, trigger terkait, dan jumlah baris.
 
         Panggil ini sebelum menyusun WHERE / GROUP BY di `query_database` agar
         nama kolom dan tipe datanya tepat.
         """
-        return _scan_describe_table(database, table)
+        return _scan_describe_table(database, table, hotel=hotel)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Get FO Business Date",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def get_fo_business_date(
+        database: str = "fo", hotel: str | None = None
+    ) -> dict[str, Any]:
+        """Read the 'today' date from the selected FO database's FOSYSPARAM.FOSYSDATE."""
+        return _get_fo_business_date(database, hotel=hotel)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="List FO Rooms",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def list_fo_rooms(database: str = "fo", hotel: str | None = None) -> dict[str, Any]:
+        """List room status and metadata from the selected FO database's FOROOM table."""
+        return _get_fo_room_list(database, hotel=hotel)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Update FO Room Housekeeping Status",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        )
+    )
+    def update_fo_room_status(
+        ctx: Context,
+        room_number: str,
+        status_code: FoHousekeepingCode,
+        confirm: bool = False,
+        hotel: str | None = None,
+    ) -> dict[str, Any]:
+        """Preview an FO room status change; committing requires confirm=true and server allowlists."""
+        if confirm:
+            _require_mcp_tool_write_allowed("update_fo_room_status", ctx)
+        return _update_fo_room_status(
+            room_number=room_number,
+            status_code=status_code,
+            confirm=confirm,
+            hotel=hotel,
+        )
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -1118,6 +1276,7 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         sql: str,
         params: str = "",
         max_rows: int = 200,
+        hotel: str | None = None,
     ) -> dict[str, Any]:
         """Jalankan SQL baca-saja (SELECT/WITH/PRAGMA/EXPLAIN) ke database terdaftar.
 
@@ -1133,8 +1292,13 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         Rentang tanggal: pakai WHERE + parameter `params` (JSON array),
         contoh: WHERE paid_at >= ? AND paid_at < ? dengan params
         ["2026-12-01", "2026-12-31"].
+        Untuk query database FO yang memakai tanggal relatif seperti "hari ini",
+        panggil `get_fo_business_date` terlebih dahulu dan gunakan `business_date`.
+        Jika query menyebut FO.FOLOSSFOUND dan mengambil kolom STATUS, hasil juga
+        menyertakan STATUS_LABEL (O=Open, X=Cancel, D=Delivered); kode STATUS tetap ada.
 
         - `database`: nama dari `list_databases`.
+        - `hotel`: pilih hotel bila nama database dipakai bersama antarhotel.
         - `sql`: satu perintah SELECT saja (menulis data ditolak).
         - `params`: opsional, JSON array untuk parameter query (contoh: ["101"]).
         - `max_rows`: batas baris hasil (maks 1000, default 200).
@@ -1151,7 +1315,9 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
                     "ok": False,
                     "error": 'Parameter `params` harus berupa JSON array (contoh: ["101", 2026]).',
                 }
-        return _run_read_query(database, sql, parsed_params, max_rows=max_rows)
+        return _run_read_query(
+            database, sql, parsed_params, max_rows=max_rows, hotel=hotel
+        )
 
     # ==================================================================
     # 2. RESOURCES — Read-only context via URIs
@@ -1160,12 +1326,32 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
         "hotel://rooms",
         name="hotel_rooms",
         title="Hotel Rooms Catalog",
-        description="JSON list of all hotel rooms, types, capacities, nightly rates, and housekeeping status.",
+        description="JSON list of demo PMS rooms, types, capacities, nightly rates, and housekeeping status.",
         mime_type="application/json",
     )
     def get_rooms_resource() -> str:
         rooms = [r.model_dump() for r in storage.list_rooms()]
         return json.dumps(rooms, indent=2, ensure_ascii=False)
+
+    @mcp.resource(
+        "hotel://fo-rooms",
+        name="fo_rooms",
+        title="PowerFO Rooms Catalog",
+        description="Live room list from FO.FOROOM, including front-office and housekeeping status codes.",
+        mime_type="application/json",
+    )
+    def get_fo_rooms_resource() -> str:
+        return json.dumps(_get_fo_room_list(), indent=2, ensure_ascii=False)
+
+    @mcp.resource(
+        "hotel://{hotel}/fo-rooms",
+        name="hotel_fo_rooms",
+        title="Hotel FO Rooms Catalog",
+        description="Live FOROOM room list scoped to a hotel.",
+        mime_type="application/json",
+    )
+    def get_scoped_fo_rooms_resource(hotel: str) -> str:
+        return json.dumps(_get_fo_room_list(hotel=hotel), indent=2, ensure_ascii=False)
 
     @mcp.resource(
         "hotel://policies",
@@ -1296,6 +1482,16 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
     def get_database_schema_resource(name: str) -> str:
         return json.dumps(_scan_database_schema(name), indent=2, ensure_ascii=False)
 
+    @mcp.resource(
+        "db://{hotel}/{name}/schema",
+        name="hotel_database_schema",
+        title="Hotel Database Schema",
+        description="Skema database terdaftar yang dipilih berdasarkan hotel dan nama.",
+        mime_type="application/json",
+    )
+    def get_scoped_database_schema_resource(hotel: str, name: str) -> str:
+        return json.dumps(_scan_database_schema(name, hotel=hotel), indent=2, ensure_ascii=False)
+
     # ==================================================================
     # 3. PROMPTS — Reusable Front-Desk Prompt Template
     # ==================================================================
@@ -1321,6 +1517,111 @@ def create_server(db_path: str | Path | None = None) -> MCPServer:
                 ),
             }
         ]
+
+    @mcp.prompt(
+        name="financial_controller_report",
+        title="Financial Controller Report",
+        description="Review hotel financial data from the Financial Controller perspective.",
+    )
+    def financial_controller_report(
+        hotel: str,
+        database: str,
+        period: str,
+        data: str = "",
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "role": "user",
+                "content": (
+                    f"Prepare a Financial Controller report for {hotel}, database {database}, "
+                    f"period {period}.\n"
+                    "If supplied data is empty, retrieve only relevant facts through "
+                    "list_hotels, scan_database_schema, describe_database_table, and SELECT-only "
+                    "query_database. Do not invent missing figures.\n"
+                    "Analyze revenue and posting reconciliation, cost and budget variances, "
+                    "AR/AP aging, cash/payment patterns, unusual balances, and control exceptions. "
+                    "Show formulas, totals, period, source tables/columns, assumptions, and "
+                    "items requiring reconciliation. Separate verified results from caveats.\n\n"
+                    f"Supplied data:\n{data or '(none; retrieve using read-only tools)'}"
+                ),
+            }
+        ]
+
+    @mcp.prompt(
+        name="general_manager_report",
+        title="General Manager Report",
+        description="Review hotel performance and operational priorities from the GM perspective.",
+    )
+    def general_manager_report(
+        hotel: str,
+        database: str,
+        period: str,
+        data: str = "",
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "role": "user",
+                "content": (
+                    f"Prepare a General Manager operating report for {hotel}, database {database}, "
+                    f"period {period}.\n"
+                    "If supplied data is empty, retrieve relevant facts through read-only hotel "
+                    "tools and SELECT-only database queries. Do not invent missing figures.\n"
+                    "Lead with occupancy, ADR/RevPAR where available, revenue trend, arrivals and "
+                    "departures, housekeeping/service exceptions, maintenance or guest issues, and "
+                    "cross-department risks. End with a short prioritized action list, owner, and "
+                    "decision needed; distinguish fact from recommendation.\n\n"
+                    f"Supplied data:\n{data or '(none; retrieve using read-only tools)'}"
+                ),
+            }
+        ]
+
+    @mcp.prompt(
+        name="owner_report",
+        title="Hotel Owner Report",
+        description="Summarize hotel performance, returns, and material risks for an owner.",
+    )
+    def owner_report(
+        hotel: str,
+        database: str,
+        period: str,
+        data: str = "",
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "role": "user",
+                "content": (
+                    f"Prepare an owner-level performance report for {hotel}, database {database}, "
+                    f"period {period}.\n"
+                    "If supplied data is empty, retrieve only relevant facts with read-only tools "
+                    "and SELECT-only queries. Do not invent missing figures.\n"
+                    "Prioritize financial performance, cash/receivables exposure, occupancy, "
+                    "ADR/RevPAR and trend, material operating risks, and decisions requiring "
+                    "ownership. Keep operational detail brief, compare periods only when data "
+                    "supports it, and label assumptions and missing data clearly.\n\n"
+                    f"Supplied data:\n{data or '(none; retrieve using read-only tools)'}"
+                ),
+            }
+        ]
+
+    for tool_name in (
+        "create_booking",
+        "cancel_booking",
+        "update_stay_status",
+        "update_room_housekeeping",
+        "add_charge",
+        "record_payment",
+        "upsert_guest_profile",
+        "extend_stay",
+        "mark_no_show",
+        "create_guest_request",
+        "update_guest_request",
+        "run_night_audit",
+        "execute_erp_action",
+        "add_database",
+        "remove_database",
+        "update_fo_room_status",
+    ):
+        mcp.remove_tool(tool_name)
 
     return mcp
 

@@ -1,4 +1,4 @@
-"""hotel_mcp.web — Konsol Pengaturan Database & Pindai Skema (tanpa login).
+"""hotel_mcp.web — Konsol Pengaturan Database & Pindai Skema.
 
 Fitur login (sesi, halaman login, dashboard, frontdesk, cashiering, dst.) sudah
 DIHAPUS. Yang tersisa:
@@ -9,8 +9,8 @@ DIHAPUS. Yang tersisa:
       pindai skema (tabel, view, stored procedure, trigger, index, generator,
       ...), describe tabel, dan query SQL baca-saja.
 
-Halaman web di `/` hanya konsol pengaturan (tanpa autentikasi) untuk mengelola
-database dan memindai skemanya.
+Perubahan konfigurasi tanpa token dapat diaktifkan khusus untuk localhost.
+Akses selain loopback tetap memerlukan bearer token admin.
 
 Run with:
     .venv/bin/hotel-web --port 8850
@@ -19,6 +19,8 @@ Run with:
 from __future__ import annotations
 
 import argparse
+import ipaddress
+import os
 from pathlib import Path
 
 import uvicorn
@@ -32,12 +34,36 @@ from hotel_mcp.db_registry import (
     database_status,
     get_database,
     list_databases,
+    public_database,
     remove_database,
 )
 from hotel_mcp.schema_scan import describe_database_table, run_read_query, scan_database_schema
+from hotel_mcp.write_guard import require_admin_authorization
+
+LOCAL_ADMIN_ENV = "HOTEL_MCP_LOCAL_ADMIN"
+
+
+def _require_config_admin(request: Request) -> None:
+    """Allow tokenless configuration only for explicitly enabled loopback access."""
+    local_admin_enabled = os.getenv(LOCAL_ADMIN_ENV, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    client_host = request.client.host if request.client else ""
+    try:
+        is_loopback = ipaddress.ip_address(client_host).is_loopback
+    except ValueError:
+        is_loopback = False
+
+    if local_admin_enabled and is_loopback:
+        return
+    require_admin_authorization(request.headers.get("authorization"))
+
 
 # ---------------------------------------------------------------------------
-# HTML — Konsol Pengaturan Database (self-contained, tanpa login)
+# HTML — Konsol Pengaturan Database (self-contained)
 # ---------------------------------------------------------------------------
 
 SETTINGS_HTML = r"""<!doctype html>
@@ -123,32 +149,33 @@ SETTINGS_HTML = r"""<!doctype html>
 <header class="top">
   <div>
     <h1>Hotel MCP — Pengaturan Database</h1>
-    <p>Kelola database FO / POS / BO / custom, pindai skema (tabel, SP, trigger, ...), dan query baca-saja. Tanpa login.</p>
+    <p>Kelola database Hotel A / B / C atau hotel lain, pindai skema, dan jalankan query SELECT.</p>
   </div>
   <span class="badge">MCP stdio / streamable-http &bull; AI model apa saja</span>
 </header>
 
 <div class="card">
   <h2>Database Terdaftar</h2>
-  <p class="sub">Default: FO, POS, BO. Tambah database custom lain sesuai keinginan.</p>
+  <p class="sub">Kelompokkan koneksi FO / POS / BO berdasarkan hotel. Kredensial tidak ditampilkan kembali.</p>
   <table>
     <thead>
-      <tr><th>Nama</th><th>Label</th><th>Tipe</th><th>Path</th><th>Status</th><th>Aksi</th></tr>
+      <tr><th>Hotel</th><th>Nama</th><th>Label</th><th>Tipe</th><th>Path / DSN</th><th>Status</th><th>Aksi</th></tr>
     </thead>
-    <tbody id="dbRows"><tr><td colspan="6" class="empty">Memuat…</td></tr></tbody>
+    <tbody id="dbRows"><tr><td colspan="7" class="empty">Memuat…</td></tr></tbody>
   </table>
 </div>
 
 <div class="card">
   <h2>Tambah / Ubah Database</h2>
-  <p class="sub">Tipe yang didukung: <b>sqlite</b> (.db) dan <b>firebird</b> (.gdb / .fb, butuh <code class="mono">pip install fdb</code>).</p>
+  <p class="sub">Firebird bisa berupa file lokal atau DSN server, misalnya <code class="mono">db.example.com/3050:D:\\Data\\HOTEL.GDB</code>.</p>
   <form class="grid" id="dbForm" onsubmit="return saveDb(event)">
-    <div><label class="f">Nama (id unik)</label><input id="fName" placeholder="hr / payroll / ..." required pattern="[a-z0-9][a-z0-9_-]*"></div>
+    <div><label class="f">Hotel</label><input id="fHotel" list="hotelOptions" placeholder="Hotel A / Hotel B / Hotel C"><datalist id="hotelOptions"><option value="Hotel A"><option value="Hotel B"><option value="Hotel C"></datalist></div>
+    <div><label class="f">Nama (unik per hotel)</label><input id="fName" placeholder="fo / pos / ..." required pattern="[a-z0-9][a-z0-9_-]*"></div>
     <div><label class="f">Label</label><input id="fLabel" placeholder="Database HR"></div>
     <div><label class="f">Tipe</label>
       <select id="fType"><option value="sqlite">sqlite</option><option value="firebird">firebird</option></select>
     </div>
-    <div><label class="f">Path file</label><input id="fPath" placeholder="./data/hr.db atau ./data/HR.gdb" required></div>
+    <div><label class="f">Path / DSN</label><input id="fPath" placeholder="./data/FO.gdb atau db.example.com/3050:D:\\Data\\FO.GDB" required></div>
     <div><label class="f">User (firebird, opsional)</label><input id="fUser" autocomplete="off"></div>
     <div><label class="f">Password (firebird, opsional)</label><input id="fPass" type="password" autocomplete="new-password"></div>
     <div style="grid-column: 1/-1;" class="row">
@@ -175,7 +202,7 @@ SETTINGS_HTML = r"""<!doctype html>
 
 <div class="card">
   <h2>Query Baca-Saja</h2>
-  <p class="sub">Hanya <code class="mono">SELECT / WITH / PRAGMA / EXPLAIN</code> — maksimal 1 perintah, hasil dibatasi 1000 baris.</p>
+  <p class="sub">Hanya satu perintah <code class="mono">SELECT</code> — hasil dibatasi 1000 baris.</p>
   <div class="row" style="margin-bottom:8px">
     <select id="queryDb" style="max-width:260px"></select>
     <button onclick="runQuery()">Jalankan Query</button>
@@ -195,10 +222,10 @@ SETTINGS_HTML = r"""<!doctype html>
     }
   }
 }</div>
-  Lewat MCP, AI Anda memakai tool: <code>list_databases</code>, <code>add_database</code>,
-  <code>remove_database</code>, <code>scan_database_schema</code>,
+  Lewat MCP, AI Anda memakai tool baca-saja: <code>list_hotels</code>, <code>list_databases</code>,
+  <code>scan_database_schema</code>,
   <code>describe_database_table</code>, <code>query_database</code>, plus resource
-  <code>db://list</code> &amp; <code>db://{name}/schema</code>.
+  <code>db://list</code> &amp; <code>db://{hotel}/{name}/schema</code>.
 </div>
 
 </div>
@@ -206,6 +233,7 @@ SETTINGS_HTML = r"""<!doctype html>
 
 <script>
 let DBS = [];
+let EDITING_DB = null;
 
 function toast(msg, isErr) {
   const t = document.getElementById("toast");
@@ -215,7 +243,8 @@ function toast(msg, isErr) {
 }
 
 async function api(url, opts) {
-  const res = await fetch(url, opts);
+  const options = { ...(opts || {}), headers: { ...((opts && opts.headers) || {}) } };
+  const res = await fetch(url, options);
   let data = null;
   try { data = await res.json(); } catch (e) { data = { error: "Respons tidak valid" }; }
   if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
@@ -226,6 +255,19 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
+function dbKey(d) {
+  return JSON.stringify([String(d.hotel || ""), String(d.name)]);
+}
+
+function selectedDb(id) {
+  return DBS.find(d => dbKey(d) === document.getElementById(id).value);
+}
+
+function dbApiUrl(d, action) {
+  return "/api/databases/" + encodeURIComponent(d.name) + "/" + action +
+    "?hotel=" + encodeURIComponent(d.hotel || "");
+}
+
 async function loadDbs() {
   try {
     DBS = await api("/api/databases");
@@ -233,14 +275,15 @@ async function loadDbs() {
     fillSelects();
   } catch (e) {
     document.getElementById("dbRows").innerHTML =
-      '<tr><td colspan="6" class="empty">Gagal memuat: ' + esc(e.message) + "</td></tr>";
+      '<tr><td colspan="7" class="empty">Gagal memuat: ' + esc(e.message) + "</td></tr>";
   }
 }
 
 function statusPill(st) {
   if (!st) return '<span class="pill warn">?</span>';
-  if (!st.file_exists) return '<span class="pill err">file tidak ada</span>';
   if (st.driver_ready === false) return '<span class="pill warn">driver belum siap</span>';
+  if (st.remote) return '<span class="pill ok">DSN remote</span>';
+  if (!st.file_exists) return '<span class="pill err">file tidak ada</span>';
   const kb = st.size_bytes != null ? Math.round(st.size_bytes / 1024) + " KB" : "";
   return '<span class="pill ok">siap</span>' + (kb ? ' <span class="mono" style="color:#6b7280">' + kb + "</span>" : "");
 }
@@ -248,20 +291,21 @@ function statusPill(st) {
 function renderDbs() {
   const tb = document.getElementById("dbRows");
   if (!DBS.length) {
-    tb.innerHTML = '<tr><td colspan="6" class="empty">Belum ada database terdaftar.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="7" class="empty">Belum ada database terdaftar.</td></tr>';
     return;
   }
-  tb.innerHTML = DBS.map(d => `
+  tb.innerHTML = DBS.map((d, i) => `
     <tr>
+      <td>${esc(d.hotel || "Belum dikelompokkan")}</td>
       <td><b class="mono">${esc(d.name)}</b></td>
       <td>${esc(d.label)}</td>
       <td><span class="pill type">${esc(d.type)}</span></td>
       <td class="mono" style="color:#6b7280">${esc(d.path)}</td>
       <td>${statusPill(d.status)}</td>
       <td class="actions-cell">
-        <button class="sm ghost" onclick="editDb('${esc(d.name)}')">Ubah</button>
-        <button class="sm ghost" onclick="scanDbNamed('${esc(d.name)}')">Pindai</button>
-        <button class="sm danger" onclick="delDb('${esc(d.name)}')">Hapus</button>
+        <button class="sm ghost" onclick="editDb(${i})">Ubah</button>
+        <button class="sm ghost" onclick="scanDbNamed(${i})">Pindai</button>
+        <button class="sm danger" onclick="delDb(${i})">Hapus</button>
       </td>
     </tr>`).join("");
 }
@@ -270,21 +314,24 @@ function fillSelects() {
   for (const id of ["scanDb", "queryDb"]) {
     const sel = document.getElementById(id);
     const cur = sel.value;
-    sel.innerHTML = DBS.map(d => `<option value="${esc(d.name)}">${esc(d.name)} — ${esc(d.label)}</option>`).join("")
+    sel.innerHTML = DBS.map(d => `<option value="${esc(dbKey(d))}">${esc(d.hotel || "Belum dikelompokkan")} / ${esc(d.name)} — ${esc(d.label)}</option>`).join("")
       || '<option value="">(belum ada database)</option>';
-    if (cur && DBS.some(d => d.name === cur)) sel.value = cur;
+    if (cur && DBS.some(d => dbKey(d) === cur)) sel.value = cur;
   }
 }
 
 function resetForm() {
-  ["fName", "fLabel", "fPath", "fUser", "fPass"].forEach(id => document.getElementById(id).value = "");
+  EDITING_DB = null;
+  ["fHotel", "fName", "fLabel", "fPath", "fUser", "fPass"].forEach(id => document.getElementById(id).value = "");
   document.getElementById("fType").value = "sqlite";
 }
 
-function editDb(name) {
-  const d = DBS.find(x => x.name === name);
+function editDb(index) {
+  const d = DBS[index];
   if (!d) return;
+  EDITING_DB = { name: d.name, hotel: d.hotel || "" };
   document.getElementById("fName").value = d.name;
+  document.getElementById("fHotel").value = d.hotel || "";
   document.getElementById("fLabel").value = d.label || "";
   document.getElementById("fType").value = d.type;
   document.getElementById("fPath").value = d.path || "";
@@ -296,6 +343,7 @@ function editDb(name) {
 async function saveDb(ev) {
   ev.preventDefault();
   const body = {
+    hotel: document.getElementById("fHotel").value.trim(),
     name: document.getElementById("fName").value.trim().toLowerCase(),
     label: document.getElementById("fLabel").value.trim(),
     type: document.getElementById("fType").value,
@@ -304,24 +352,31 @@ async function saveDb(ev) {
     password: document.getElementById("fPass").value,
     overwrite: true,
   };
+  if (EDITING_DB) {
+    body.previous_name = EDITING_DB.name;
+    body.previous_hotel = EDITING_DB.hotel;
+  }
   try {
     await api("/api/databases", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    toast(`Database "${body.name}" tersimpan.`);
+    toast(`Database "${body.hotel || "Belum dikelompokkan"} / ${body.name}" tersimpan.`);
     resetForm();
     await loadDbs();
   } catch (e) { toast(e.message, true); }
   return false;
 }
 
-async function delDb(name) {
-  if (!confirm(`Hapus pengaturan database "${name}"? (file database tidak dihapus)`)) return;
+async function delDb(index) {
+  const d = DBS[index];
+  if (!d) return;
+  const label = `${d.hotel || "Belum dikelompokkan"} / ${d.name}`;
+  if (!confirm(`Hapus pengaturan database "${label}"? (file database tidak dihapus)`)) return;
   try {
-    await api("/api/databases/" + encodeURIComponent(name), { method: "DELETE" });
-    toast(`Database "${name}" dihapus dari pengaturan.`);
+    await api("/api/databases/" + encodeURIComponent(d.name) + "?hotel=" + encodeURIComponent(d.hotel || ""), { method: "DELETE" });
+    toast(`Database "${label}" dihapus dari pengaturan.`);
     await loadDbs();
   } catch (e) { toast(e.message, true); }
 }
@@ -413,14 +468,14 @@ function renderScan(s) {
 }
 
 async function scanSchema() {
-  const name = document.getElementById("scanDb").value;
-  if (!name) return toast("Pilih database dulu.", true);
+  const d = selectedDb("scanDb");
+  if (!d) return toast("Pilih database dulu.", true);
   document.getElementById("scanResult").innerHTML = '<div class="empty">Memindai…</div>';
   try {
-    const s = await api("/api/databases/" + encodeURIComponent(name) + "/scan", {
+    const s = await api(dbApiUrl(d, "scan"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ include_sources: document.getElementById("scanSrc").checked }),
+      body: JSON.stringify({ include_sources: document.getElementById("scanSrc").checked, hotel: d.hotel || "" }),
     });
     renderScan(s);
   } catch (e) {
@@ -428,27 +483,29 @@ async function scanSchema() {
   }
 }
 
-async function scanDbNamed(name) {
-  document.getElementById("scanDb").value = name;
-  document.getElementById("queryDb").value = name;
+async function scanDbNamed(index) {
+  const d = DBS[index];
+  if (!d) return;
+  document.getElementById("scanDb").value = dbKey(d);
+  document.getElementById("queryDb").value = dbKey(d);
   await scanSchema();
   document.getElementById("scanResult").scrollIntoView({ behavior: "smooth" });
 }
 
 async function describeTable() {
-  const name = document.getElementById("scanDb").value;
+  const d = selectedDb("scanDb");
   const table = document.getElementById("descTable").value.trim();
-  if (!name || !table) return toast("Pilih database dan isi nama tabel.", true);
+  if (!d || !table) return toast("Pilih database dan isi nama tabel.", true);
   try {
-    const s = await api("/api/databases/" + encodeURIComponent(name) + "/describe", {
+    const s = await api(dbApiUrl(d, "describe"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ table }),
+      body: JSON.stringify({ table, hotel: d.hotel || "" }),
     });
     if (!s.ok) return toast(s.error || "Tabel tidak ditemukan.", true);
     const o = s.object;
     document.getElementById("scanResult").innerHTML =
-      `<h3 class="sec">${esc(s.database)} → ${esc(o.name)}</h3>` + colTable(o.columns) +
+      `<h3 class="sec">${esc(s.hotel || "Belum dikelompokkan")} / ${esc(s.database)} → ${esc(o.name)}</h3>` + colTable(o.columns) +
       (s.indexes && s.indexes.length ? objDetails("Indexes", s.indexes, {
         summary: i => `<span class="mono">${esc(i.name)}</span> <span style="color:#6b7280;font-weight:400">(${esc((i.columns||[]).join(", "))})</span>`,
         body: () => "",
@@ -461,16 +518,16 @@ async function describeTable() {
 }
 
 async function runQuery() {
-  const name = document.getElementById("queryDb").value;
+  const d = selectedDb("queryDb");
   const sql = document.getElementById("sqlBox").value.trim();
   const box = document.getElementById("queryResult");
-  if (!name || !sql) return toast("Pilih database dan isi SQL.", true);
+  if (!d || !sql) return toast("Pilih database dan isi SQL.", true);
   box.innerHTML = '<div class="empty">Menjalankan…</div>';
   try {
-    const s = await api("/api/databases/" + encodeURIComponent(name) + "/query", {
+    const s = await api(dbApiUrl(d, "query"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sql }),
+      body: JSON.stringify({ sql, hotel: d.hotel || "" }),
     });
     if (!s.ok) { box.innerHTML = `<div class="empty" style="color:#b91c1c">${esc(s.error || "Query gagal.")}</div>`; return; }
     if (!s.columns || !s.columns.length) { box.innerHTML = '<div class="empty">Query OK — tidak ada kolom hasil.</div>'; return; }
@@ -492,7 +549,7 @@ loadDbs();
 """
 
 # ---------------------------------------------------------------------------
-# Web app (tanpa autentikasi)
+# Web app
 # ---------------------------------------------------------------------------
 
 
@@ -514,6 +571,7 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
 
     async def api_databases_upsert(request: Request) -> JSONResponse:
         try:
+            _require_config_admin(request)
             body = await request.json()
             entry = add_database(
                 name=str(body.get("name", "")),
@@ -523,8 +581,21 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
                 user=str(body.get("user", "") or ""),
                 password=str(body.get("password", "") or ""),
                 overwrite=bool(body.get("overwrite", False)),
+                hotel=str(body.get("hotel", "") or ""),
+                previous_name=(
+                    str(body["previous_name"])
+                    if body.get("previous_name") is not None
+                    else None
+                ),
+                previous_hotel=(
+                    str(body["previous_hotel"])
+                    if body.get("previous_hotel") is not None
+                    else None
+                ),
             )
             return JSONResponse({"ok": True, "database": entry})
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=403)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         except Exception as exc:
@@ -532,8 +603,12 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
 
     async def api_databases_delete(request: Request) -> JSONResponse:
         try:
+            _require_config_admin(request)
             name = request.path_params["name"]
-            return JSONResponse({"ok": True, **remove_database(name)})
+            hotel = request.query_params.get("hotel")
+            return JSONResponse({"ok": True, **remove_database(name, hotel)})
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=403)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         except Exception as exc:
@@ -545,6 +620,7 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             result = scan_database_schema(
                 request.path_params["name"],
                 include_sources=bool(body.get("include_sources", False)),
+                hotel=body.get("hotel"),
             )
             return JSONResponse(result, status_code=200 if result.get("ok") else 400)
         except ValueError as exc:
@@ -558,7 +634,9 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
             table = str(body.get("table", "")).strip()
             if not table:
                 return JSONResponse({"error": "Parameter `table` wajib diisi."}, status_code=400)
-            result = describe_database_table(request.path_params["name"], table)
+            result = describe_database_table(
+                request.path_params["name"], table, hotel=body.get("hotel")
+            )
             return JSONResponse(result, status_code=200 if result.get("ok") else 404)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
@@ -587,6 +665,7 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
                 sql,
                 tuple(params) if isinstance(params, (list, tuple)) else None,
                 max_rows=int(body.get("max_rows", 200) or 200),
+                hotel=body.get("hotel"),
             )
             return JSONResponse(result, status_code=200 if result.get("ok") else 400)
         except ValueError as exc:
@@ -597,8 +676,12 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
     async def api_status(request: Request) -> JSONResponse:
         """Status satu database (file, driver, ukuran)."""
         try:
-            entry = get_database(request.path_params["name"])
-            return JSONResponse({"database": entry, "status": database_status(entry)})
+            entry = get_database(
+                request.path_params["name"], request.query_params.get("hotel")
+            )
+            return JSONResponse(
+                {"database": public_database(entry), "status": database_status(entry)}
+            )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
 
@@ -618,14 +701,28 @@ def create_web_app(db_path: str | Path | None = None) -> Starlette:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the hotel-mcp database settings console.")
-    parser.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0)")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8850, help="Bind port (default: 8850)")
+    parser.add_argument(
+        "--local-admin",
+        action="store_true",
+        help="Allow tokenless database settings changes from localhost only.",
+    )
     parser.add_argument(
         "--db-path",
         default=None,
         help="(kompatibilitas lama, tidak dipakai) SQLite PMS path",
     )
     args = parser.parse_args()
+
+    if args.local_admin:
+        try:
+            is_loopback_host = ipaddress.ip_address(args.host).is_loopback
+        except ValueError:
+            is_loopback_host = False
+        if not is_loopback_host:
+            parser.error("--local-admin requires a loopback --host such as 127.0.0.1 or ::1.")
+        os.environ[LOCAL_ADMIN_ENV] = "true"
 
     app = create_web_app(db_path=args.db_path)
     uvicorn.run(app, host=args.host, port=args.port)

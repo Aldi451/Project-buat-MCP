@@ -2,7 +2,8 @@
 
 Membaca struktur database yang terdaftar di `db_registry` (FO / POS / BO /
 custom) dan menghasilkan ringkasan lengkap yang diekspos ke MCP sebagai tool
-`scan_database_schema` + resource `db://{name}/schema`:
+`scan_database_schema` + resources `db://{name}/schema` and
+`db://{hotel}/{name}/schema`:
 
     tables, columns, views, stored procedures (+ parameter), triggers,
     indexes, generators/sequences, exceptions, domains, constraints,
@@ -18,10 +19,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from hotel_mcp.db_registry import database_status, get_database
+from hotel_mcp.db_registry import database_status, get_database, is_remote_firebird_dsn
+from hotel_mcp.sql_readonly import validate_select_sql
 
 # ---------------------------------------------------------------------------
 # Util JSON-safe
@@ -38,6 +41,38 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_json_safe(v) for v in value]
     return value
+
+
+_LOSS_FOUND_STATUS_LABELS = {
+    "O": "Open",
+    "X": "Cancel",
+    "D": "Delivered",
+}
+
+
+def _add_loss_found_status_labels(
+    result: dict[str, Any],
+    sql: str,
+) -> dict[str, Any]:
+    if (
+        not result.get("ok")
+        or not re.search(r"(?<![\w$])FOLOSSFOUND(?![\w$])", sql, re.IGNORECASE)
+    ):
+        return result
+
+    columns = result.get("columns", [])
+    status_column = next((name for name in columns if str(name).upper() == "STATUS"), None)
+    if status_column is None or any(str(name).upper() == "STATUS_LABEL" for name in columns):
+        return result
+
+    columns.append("STATUS_LABEL")
+    for row in result.get("data", []):
+        status = row.get(status_column)
+        code = str(status).strip().upper() if status is not None else ""
+        row["STATUS_LABEL"] = _LOSS_FOUND_STATUS_LABELS.get(
+            code, f"Unknown ({code})" if code else "Unknown"
+        )
+    return result
 
 
 def _fb_type_name(code: int) -> str:
@@ -209,8 +244,10 @@ def _scan_firebird(entry: dict[str, Any], include_sources: bool) -> dict[str, An
             "error": "Driver Firebird (`fdb`) belum terinstall. Jalankan: pip install fdb",
         }
 
-    path = Path(str(entry.get("path", ""))).expanduser()
-    if not path.exists():
+    raw_path = str(entry.get("path", "")).strip()
+    remote = is_remote_firebird_dsn(raw_path)
+    path = Path(raw_path).expanduser()
+    if not remote and not path.exists():
         return {
             "ok": False,
             "database": entry.get("name"),
@@ -220,7 +257,10 @@ def _scan_firebird(entry: dict[str, Any], include_sources: bool) -> dict[str, An
 
     conn = None
     try:
-        kwargs: dict[str, Any] = {"dsn": str(path.resolve()), "charset": "UTF-8"}
+        kwargs: dict[str, Any] = {
+            "dsn": raw_path if remote else str(path.resolve()),
+            "charset": "UTF-8",
+        }
         if entry.get("user"):
             kwargs["user"] = entry["user"]
         if entry.get("password"):
@@ -749,18 +789,20 @@ def _scan_sqlite(entry: dict[str, Any], include_sources: bool) -> dict[str, Any]
 def scan_database_schema(
     database: str,
     include_sources: bool = False,
+    hotel: str | None = None,
 ) -> dict[str, Any]:
     """Pindai skema database terdaftar (tabel, view, SP, trigger, index, ...).
 
     `include_sources=True` menyertakan DDL/source prosedur & trigger
     (Firebird: RDB$PROCEDURE_SOURCE / RDB$TRIGGER_SOURCE; SQLite: SQL asli).
     """
-    entry = get_database(database)
+    entry = get_database(database, hotel)
     status = database_status(entry)
-    if not status["file_exists"]:
+    if status["file_exists"] is False:
         return {
             "ok": False,
             "database": entry["name"],
+            "hotel": entry.get("hotel", ""),
             "type": entry["type"],
             "error": status.get("driver_error") or f"File database tidak ditemukan: {entry['path']}",
         }
@@ -768,6 +810,8 @@ def scan_database_schema(
         result = _scan_firebird(entry, include_sources=include_sources)
     else:
         result = _scan_sqlite(entry, include_sources=include_sources)
+    result["database"] = entry["name"]
+    result["hotel"] = entry.get("hotel", "")
     if result.get("ok"):
         result["status"] = status
         result["analytics_hints"] = _build_analytics_hints(
@@ -776,9 +820,13 @@ def scan_database_schema(
     return result
 
 
-def describe_database_table(database: str, table: str) -> dict[str, Any]:
+def describe_database_table(
+    database: str,
+    table: str,
+    hotel: str | None = None,
+) -> dict[str, Any]:
     """Detail satu tabel/view: kolom, indeks, foreign key, dan jumlah baris."""
-    schema = scan_database_schema(database, include_sources=False)
+    schema = scan_database_schema(database, include_sources=False, hotel=hotel)
     if not schema.get("ok"):
         return schema
     key = table.strip().lower()
@@ -793,6 +841,7 @@ def describe_database_table(database: str, table: str) -> dict[str, Any]:
             return {
                 "ok": True,
                 "database": schema.get("database"),
+                "hotel": schema.get("hotel", ""),
                 "type": schema.get("type"),
                 "object": obj,
                 "indexes": related_indexes,
@@ -802,6 +851,7 @@ def describe_database_table(database: str, table: str) -> dict[str, Any]:
     return {
         "ok": False,
         "database": schema.get("database"),
+        "hotel": schema.get("hotel", ""),
         "error": f"Tabel/view '{table}' tidak ditemukan.",
         "available_objects": available[:100],
     }
@@ -812,30 +862,27 @@ def run_read_query(
     sql: str,
     params: tuple[Any, ...] | list[Any] | None = None,
     max_rows: int = 200,
+    hotel: str | None = None,
 ) -> dict[str, Any]:
-    """Jalankan SQL baca-saja (SELECT / WITH / PRAGMA) ke database terdaftar."""
-    entry = get_database(database)
+    """Run one SELECT statement against a registered database."""
+    entry = get_database(database, hotel)
     status = database_status(entry)
-    if not status["file_exists"]:
+    if status["file_exists"] is False:
         return {
             "ok": False,
             "database": entry["name"],
+            "hotel": entry.get("hotel", ""),
             "error": status.get("driver_error") or f"File database tidak ditemukan: {entry['path']}",
         }
 
-    stripped = re.sub(r"^(--[^\n]*\n|/\*.*?\*/|\s)+", "", sql, flags=re.DOTALL).lstrip()
-    first_token = re.split(r"\s+|;", stripped, maxsplit=1)[0].upper() if stripped else ""
-    if first_token not in {"SELECT", "WITH", "PRAGMA", "EXPLAIN"}:
+    try:
+        stripped = validate_select_sql(sql)
+    except ValueError as exc:
         return {
             "ok": False,
             "database": entry["name"],
-            "error": "Hanya SQL baca-saja yang diizinkan (SELECT / WITH / PRAGMA / EXPLAIN).",
-        }
-    if ";" in stripped.rstrip(";"):
-        return {
-            "ok": False,
-            "database": entry["name"],
-            "error": "Hanya satu perintah SQL yang diizinkan per panggilan.",
+            "hotel": entry.get("hotel", ""),
+            "error": str(exc),
         }
 
     limit = max(1, min(int(max_rows or 200), 1000))
@@ -852,9 +899,10 @@ def run_read_query(
             data = [dict(_json_safe(dict(r))) for r in fetched[:limit]]
             truncated = len(fetched) > limit
             conn.close()
-            return {
+            result = {
                 "ok": True,
                 "database": entry["name"],
+                "hotel": entry.get("hotel", ""),
                 "type": "sqlite",
                 "sql": stripped,
                 "columns": columns,
@@ -862,8 +910,15 @@ def run_read_query(
                 "truncated": truncated,
                 "data": data,
             }
+            return _add_loss_found_status_labels(result, stripped)
         except Exception as exc:
-            return {"ok": False, "database": entry["name"], "error": str(exc), "data": []}
+            return {
+                "ok": False,
+                "database": entry["name"],
+                "hotel": entry.get("hotel", ""),
+                "error": str(exc),
+                "data": [],
+            }
 
     # firebird
     from hotel_mcp.firebird_db import query_gdb
@@ -881,7 +936,114 @@ def run_read_query(
         result["data"] = data[:limit]
         result["row_count"] = len(result["data"])
         result["database"] = entry["name"]
+        result["hotel"] = entry.get("hotel", "")
         result["type"] = "firebird"
     else:
         result["database"] = entry["name"]
-    return result
+        result["hotel"] = entry.get("hotel", "")
+    return _add_loss_found_status_labels(result, stripped)
+
+
+def get_fo_business_date(database: str = "fo", hotel: str | None = None) -> dict[str, Any]:
+    """Read the authoritative hotel business date from the selected FO database."""
+    result = run_read_query(
+        database, "SELECT FOSYSDATE FROM FOSYSPARAM", max_rows=1, hotel=hotel
+    )
+    selected_hotel = result.get("hotel", hotel or "")
+    if not result.get("ok"):
+        return {
+            "ok": False,
+            "database": database,
+            "hotel": selected_hotel,
+            "source": "FOSYSPARAM.FOSYSDATE",
+            "error": result.get("error", "Gagal membaca FOSYSPARAM.FOSYSDATE."),
+        }
+
+    rows = result.get("data", [])
+    if not rows:
+        return {
+            "ok": False,
+            "database": database,
+            "hotel": selected_hotel,
+            "source": "FOSYSPARAM.FOSYSDATE",
+            "error": "FOSYSPARAM tidak memiliki nilai FOSYSDATE.",
+        }
+
+    row = rows[0]
+    date_value = next(
+        (value for key, value in row.items() if str(key).upper() == "FOSYSDATE"),
+        None,
+    )
+    if isinstance(date_value, datetime):
+        business_date = date_value.date()
+    elif isinstance(date_value, date):
+        business_date = date_value
+    elif isinstance(date_value, str):
+        try:
+            business_date = date.fromisoformat(date_value.strip()[:10])
+        except ValueError:
+            return {
+                "ok": False,
+                "database": database,
+                "hotel": selected_hotel,
+                "source": "FOSYSPARAM.FOSYSDATE",
+                "error": f"Nilai FOSYSPARAM.FOSYSDATE tidak valid: {date_value!r}.",
+            }
+    else:
+        return {
+            "ok": False,
+            "database": database,
+            "hotel": selected_hotel,
+            "source": "FOSYSPARAM.FOSYSDATE",
+            "error": "FOSYSPARAM.FOSYSDATE kosong atau bukan nilai tanggal yang valid.",
+        }
+
+    return {
+        "ok": True,
+        "database": database,
+        "hotel": selected_hotel,
+        "source": "FOSYSPARAM.FOSYSDATE",
+        "business_date": business_date.isoformat(),
+    }
+
+
+def get_fo_room_list(database: str = "fo", hotel: str | None = None) -> dict[str, Any]:
+    """Read the live FO room catalog from the selected FO database's FOROOM."""
+    result = run_read_query(
+        database,
+        """
+        SELECT ROOM, STATUS_FO, STATUS_HK, STATUS_HKFO, ROOMTYPE, SECTION,
+               MAXPAX, FLAG_OUT_OF_SERVICE
+        FROM FOROOM
+        ORDER BY ROOM
+        """,
+        max_rows=1000,
+        hotel=hotel,
+    )
+    selected_hotel = result.get("hotel", hotel or "")
+    if not result.get("ok"):
+        return {
+            "ok": False,
+            "database": database,
+            "hotel": selected_hotel,
+            "source": "FOROOM",
+            "error": result.get("error", "Gagal membaca daftar kamar dari FOROOM."),
+        }
+
+    rooms = []
+    for row in result.get("data", []):
+        room = dict(row)
+        status_fo = str(room.get("STATUS_FO") or "").strip()
+        status_hk = str(room.get("STATUS_HK") or "").strip()
+        room["STATUS"] = f"{status_fo}{status_hk}"
+        room["HK"] = room.get("STATUS_HKFO")
+        rooms.append(room)
+
+    return {
+        "ok": True,
+        "database": database,
+        "hotel": selected_hotel,
+        "source": "FOROOM",
+        "row_count": len(rooms),
+        "rooms": rooms,
+    }

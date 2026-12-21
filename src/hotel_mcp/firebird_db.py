@@ -20,6 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hotel_mcp.db_registry import is_remote_firebird_dsn
+from hotel_mcp.sql_readonly import validate_select_sql
+
 
 # ---------------------------------------------------------------------------
 # Optional driver: fdb (Firebird SQL driver for Python)
@@ -141,8 +144,10 @@ class FirebirdStorage:
         user: str | None = None,
         password: str | None = None,
     ) -> None:
-        self.gdb_path = Path(gdb_path or DEFAULT_GDB_PATH)
-        self._dsn = str(self.gdb_path.resolve())
+        raw_path = str(gdb_path or DEFAULT_GDB_PATH).strip()
+        self._remote = is_remote_firebird_dsn(raw_path)
+        self.gdb_path = None if self._remote else Path(raw_path).expanduser()
+        self._dsn = raw_path if self._remote else str(self.gdb_path.resolve())
         self._user = user
         self._password = password
         self._conn = None
@@ -158,7 +163,7 @@ class FirebirdStorage:
                 "Pastikan server uvicorn dijalankan dengan Python yang SAMA tempat lo install fdb.\n"
                 "Contoh: .venv\\Scripts\\python.exe -m uvicorn hotel_mcp.web:create_web_app --factory --port 8850"
             )
-        if not self.gdb_path.exists():
+        if self.gdb_path is not None and not self.gdb_path.exists():
             raise FileNotFoundError(f"File GDB tidak ditemukan: {self.gdb_path}")
         import fdb as _fdb
 
@@ -199,7 +204,7 @@ class FirebirdStorage:
         dibutuhkan berdasarkan tabel yang ditemukan, agar bisa dikembangkan
         ke hotel-mcp.
         """
-        schema = GdbSchema(path=str(self.gdb_path))
+        schema = GdbSchema(path=self._dsn)
 
         if not _FDB_AVAILABLE:
             schema.error = (
@@ -389,7 +394,11 @@ def query_gdb(
     user: str | None = None,
     password: str | None = None,
 ) -> dict[str, Any]:
-    """Jalankan query SQL terhadap file GDB dan kembalikan hasil sebagai dict."""
+    """Run one read-only SELECT against a Firebird database."""
+    try:
+        sql = validate_select_sql(sql)
+    except ValueError as exc:
+        return {"ok": False, "sql": sql, "error": str(exc), "data": [], "columns": [], "row_count": 0}
     storage = FirebirdStorage(gdb_path, user=user, password=password)
     try:
         storage.connect()

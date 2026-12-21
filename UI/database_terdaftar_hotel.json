@@ -1,0 +1,74 @@
+[
+  {
+    "hotel": "Surabaya Suites Hotel",
+    "total_database": 1,
+    "databases": [
+      {
+        "nama": "fo",
+        "label": "Database FO (Front Office)",
+        "tipe": "firebird",
+        "path_dsn": "D:\\PowerPro\\Data\\Surabaya_Suites\\Backup\\CLOUDFO.GDB",
+        "status": "siap",
+        "ukuran_kb": 3496688
+      }
+    ]
+  },
+  {
+    "hotel": "Wyndham Bali",
+    "total_database": 3,
+    "databases": [
+      {
+        "nama": "pos",
+        "label": "Database POS",
+        "tipe": "firebird",
+        "path_dsn": "D:\\PowerPro\\Data\\Wyndham_bali\\CLOUDPOS.gdb",
+        "status": "siap",
+        "ukuran_kb": 121120
+      },
+      {
+        "nama": "bo",
+        "label": "Database BO (Back Office)",
+        "tipe": "firebird",
+        "path_dsn": "D:\\PowerPro\\Data\\Wyndham_bali\\CLOUDBO.gdb",
+        "status": "siap",
+        "ukuran_kb": 314256
+      },
+      {
+        "nama": "fo",
+        "label": "database FO",
+        "tipe": "firebird",
+        "path_dsn": "D:\\PowerPro\\Data\\Wyndham_bali\\CLOUDFO.gdb",
+        "status": "siap",
+        "ukuran_kb": 437808
+      }
+    ]
+  },
+  {
+    "hotel": "Manhatan Hotel Jakarta",
+    "total_database": 1,
+    "databases": [
+      {
+        "nama": "fo",
+        "label": "Database FO (Front Office)",
+        "tipe": "firebird",
+        "path_dsn": "D:\\PowerPro\\Data\\Manhatan_Jakarta\\Cloudfo.gdb",
+        "status": "siap",
+        "ukuran_kb": 3137040
+      }
+    ]
+  },
+  {
+    "hotel": "Belum dikelompokkan",
+    "total_database": 1,
+    "databases": [
+      {
+        "nama": "user",
+        "label": "Database user",
+        "tipe": "firebird",
+        "path_dsn": "D:\\PowerPro\\Project\\Sotis_kemang\\Backup\\CloudUSER.gdb",
+        "status": "siap",
+        "ukuran_kb": 13728
+      }
+    ]
+  }
+]

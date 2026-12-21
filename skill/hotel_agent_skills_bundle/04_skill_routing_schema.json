@@ -1,0 +1,323 @@
+{
+  "version": "1.1.0",
+  "description": "Skema routing skill dan parameter standar AI Agent Perhotelan (FC, GM, Owner)",
+  "standard_parameters": {
+    "role": [
+      "fc",
+      "gm",
+      "owner"
+    ],
+    "timeframe": [
+      "today",
+      "yesterday",
+      "last_7_days",
+      "mtd",
+      "ytd",
+      "next_7_days",
+      "next_30_days",
+      "full_year",
+      "custom"
+    ],
+    "tax_basis": [
+      "nett",
+      "gross",
+      "not_applicable"
+    ],
+    "comparison_mode": [
+      "vs_budget",
+      "vs_last_year",
+      "vs_previous_period",
+      "none"
+    ]
+  },
+  "domains": [
+    {
+      "skill": "skill_revenue_and_pms_metrics",
+      "question_numbers": [
+        36,
+        37,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        67,
+        68,
+        84,
+        93,
+        94
+      ],
+      "focus": "Okupansi, ADR, RevPAR, pickup, forecast, market segment, channel mix, revenue performance",
+      "sample_questions": [
+        "Bagaimana performa kamar semalam (Occupancy, ADR, RevPAR) dibanding budget dan tahun lalu?",
+        "Berapa proyeksi okupansi hotel untuk 7 hari dan 30 hari ke depan (On The Books)?",
+        "Saluran distribusi mana yang paling menguntungkan setelah dikurangi biaya komisi (Net ADR)?"
+      ],
+      "default_timeframe_by_role": {
+        "fc": "mtd",
+        "gm": "yesterday",
+        "owner": "ytd"
+      }
+    },
+    {
+      "skill": "skill_accounting_ar_ap_and_audit",
+      "question_numbers": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        20,
+        25,
+        28,
+        29,
+        30,
+        32,
+        33,
+        34,
+        35,
+        77,
+        79,
+        80,
+        99
+      ],
+      "focus": "Daily revenue, rekonsiliasi FO-GL, void/rebate, AR aging, high balance, AP due, cash position, night audit, petty cash",
+      "sample_questions": [
+        "Berapa total Daily Revenue kemarin setelah dipotong tax & service?",
+        "Apakah ada selisih antara Front Office Revenue dengan General Ledger bulan ini?",
+        "Berapa total City Ledger yang masih outstanding di atas 30 hari?"
+      ],
+      "default_timeframe_by_role": {
+        "fc": "mtd",
+        "gm": "today",
+        "owner": "mtd"
+      }
+    },
+    {
+      "skill": "skill_cost_control_and_inventory",
+      "question_numbers": [
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        27,
+        59,
+        98
+      ],
+      "focus": "Food & Bev cost %, price variance, stock opname, slow-moving/expiry, pending PO, CPOR (utility, HK, laundry), officer check",
+      "sample_questions": [
+        "Berapa persentase Food Cost dan Beverage Cost minggu ini dibandingkan standar budget?",
+        "Apakah ada selisih hasil stock opname fisik dengan sistem bulan ini?",
+        "Berapa nilai Cost Per Occupied Room (CPOR) untuk Housekeeping dan Laundry bulan ini?"
+      ],
+      "default_timeframe_by_role": {
+        "fc": "mtd",
+        "gm": "last_7_days",
+        "owner": "mtd"
+      }
+    },
+    {
+      "skill": "skill_fb_and_outlet_operations",
+      "question_numbers": [
+        56,
+        57,
+        58,
+        66
+      ],
+      "focus": "Outlet revenue, average check, table turnover, menu engineering, BEO/banquet, MOD (spa/laundry)",
+      "sample_questions": [
+        "Outlet F&B mana yang menghasilkan pendapatan tertinggi minggu ini?",
+        "Menu makanan dan minuman apa yang paling laris dan paling tidak laku bulan ini?",
+        "Berapa rata-rata penjualan per outlet dan meal period?"
+      ],
+      "default_timeframe_by_role": {
+        "fc": "mtd",
+        "gm": "yesterday",
+        "owner": "mtd"
+      }
+    },
+    {
+      "skill": "skill_hr_engineering_and_compliance",
+      "question_numbers": [
+        21,
+        22,
+        23,
+        24,
+        38,
+        60,
+        61,
+        62,
+        63,
+        70,
+        88,
+        89,
+        95
+      ],
+      "focus": "Payroll ratio, overtime, service charge, attendance, turnover, preventive maintenance, work order, compliance/tax",
+      "sample_questions": [
+        "Berapa rasio Payroll & Related Expenses terhadap total pendapatan bulan ini?",
+        "Apakah semua jadwal preventive maintenance minggu ini sudah selesai?",
+        "Apakah semua perizinan operasional dalam status aktif?"
+      ],
+      "default_timeframe_by_role": {
+        "fc": "mtd",
+        "gm": "today",
+        "owner": "ytd"
+      }
+    },
+    {
+      "skill": "skill_guest_experience_and_service",
+      "question_numbers": [
+        39,
+        40,
+        41,
+        69,
+        96
+      ],
+      "focus": "VIP arrival, guest request, complaint/incidents, online reputation, repeat guest, satisfaction",
+      "sample_questions": [
+        "Apakah ada keluhan tamu yang tercatat dalam 24 jam terakhir dan bagaimana statusnya?",
+        "Bagaimana tren skor ulasan tamu minggu ini?",
+        "Berapa persentase tamu repeaters bulan ini?"
+      ],
+      "default_timeframe_by_role": {
+        "fc": "mtd",
+        "gm": "today",
+        "owner": "ytd"
+      }
+    },
+    {
+      "skill": "skill_executive_pl_and_strategy",
+      "question_numbers": [
+        26,
+        31,
+        64,
+        65,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        78,
+        81,
+        82,
+        83,
+        85,
+        86,
+        87,
+        90,
+        91,
+        92,
+        97,
+        100
+      ],
+      "focus": "MTD/YTD P&L, GOP & GOP margin, NOI/EBITDA, owner's draw, ROI, flow-through, break-even, CapEx, FF&E reserve, stress test",
+      "sample_questions": [
+        "Berapa Gross Operating Profit (GOP) dan GOP Margin (%) hotel bulan ini dibanding tahun lalu?",
+        "Berapa kas bersih yang tersedia untuk dibagikan sebagai dividen atau Owner's Draw bulan ini?",
+        "Berikan ringkasan eksekutif satu halaman mengenai kesehatan bisnis hotel kita bulan ini."
+      ],
+      "default_timeframe_by_role": {
+        "fc": "mtd",
+        "gm": "mtd",
+        "owner": "mtd"
+      }
+    }
+  ],
+  "routing_policy": {
+    "role_source": "trusted_identity_or_authorization_claim",
+    "relative_front_office_dates": "resolve_with_get_fo_business_date",
+    "custom_timeframe_requires": [
+      "start_date",
+      "end_date"
+    ],
+    "defaults": {
+      "comparison_mode": "none",
+      "tax_basis_for_non_financial_metrics": "not_applicable"
+    },
+    "query_database": {
+      "allowed_mode": "read_only_select",
+      "require_database_and_schema_discovery": true,
+      "require_parameterized_values": true,
+      "prefer_aggregates_and_minimum_columns": true
+    },
+    "data_labels": [
+      "actual",
+      "calculated",
+      "forecast_or_estimate"
+    ]
+  },
+  "tool_routes": {
+    "skill_revenue_and_pms_metrics": [
+      "analyze_hotel_metrics",
+      "occupancy_report",
+      "get_room_rack",
+      "list_bookings",
+      "check_availability",
+      "fo_operations_query"
+    ],
+    "skill_accounting_ar_ap_and_audit": [
+      "gl_finance_query",
+      "ar_query",
+      "ap_query",
+      "it_admin_query"
+    ],
+    "skill_cost_control_and_inventory": [
+      "inventory_query",
+      "analyze_hotel_metrics"
+    ],
+    "skill_fb_and_outlet_operations": [
+      "pos_query",
+      "analyze_hotel_metrics"
+    ],
+    "skill_hr_engineering_and_compliance": [
+      "engineering_query",
+      "hk_operations_query",
+      "analyze_hotel_metrics"
+    ],
+    "skill_guest_experience_and_service": [
+      "fo_operations_query",
+      "list_guest_requests",
+      "get_guest_history",
+      "analyze_hotel_metrics"
+    ],
+    "skill_executive_pl_and_strategy": [
+      "gl_finance_query",
+      "analyze_hotel_metrics"
+    ],
+    "generic_read_only_fallback": [
+      "list_databases",
+      "scan_database_schema",
+      "query_database"
+    ]
+  },
+  "unverified_or_missing_sources": [
+    "competitor_rate_and_market_benchmarking",
+    "online_review_scores_and_sentiment",
+    "salesperson_targets_and_campaign_conversion",
+    "payroll_attendance_and_service_charge_detail",
+    "license_legal_insurance_and_external_audit_register",
+    "capex_ff_and_e_reserve_asset_valuation_and_operator_fees",
+    "full_year_forecast_and_stress_test_inputs"
+  ]
+}

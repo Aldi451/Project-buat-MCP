@@ -1,4 +1,5 @@
 @echo off
+setlocal
 
 echo.
 echo ================================================================
@@ -6,59 +7,51 @@ echo  PowerFO Hotel System - Konsol Database & MCP (Lokal Windows)
 echo ================================================================
 echo.
 
-rem Cek python tersedia
-where python >nul 2>&1
-if errorlevel 1 goto notfound
-set PY=python
-goto checkdone
+set "PROJECT_DIR=%~dp0"
+set "PY=%PROJECT_DIR%.venv\Scripts\python.exe"
 
-:notfound
-where python3 >nul 2>&1
-if errorlevel 1 goto nopython
-set PY=python3
-goto checkdone
+if not exist "%PY%" goto missing_venv
 
-:nopython
-echo [ERROR] Python tidak ditemukan di PATH.
-echo Silakan install Python terlebih dahulu dari https://python.org
-echo lalu coba lagi.
-pause
-exit /b 1
-
-:checkdone
-echo [INFO] Python ditemukan: %PY%
-%PY% --version
-
-rem Tentukan folder project
-set PROJECT_DIR=%~dp0
 cd /d "%PROJECT_DIR%"
+if errorlevel 1 goto project_error
 
-echo [INFO] Install / update dependencies ...
-%PY% -m pip install --upgrade pip >nul 2>&1
-%PY% -m pip install starlette uvicorn "mcp>=2.0.0" pydantic >nul 2>&1
-if errorlevel 1 goto pip_error
-
-rem Install package secara editable
-%PY% -m pip install --no-deps -e . >nul 2>&1
-if errorlevel 1 goto pip_error
-
+"%PY%" -c "import hotel_mcp.web" >nul 2>&1
+if errorlevel 1 goto install_dependencies
 goto run_server
 
-:pip_error
-echo [WARNING] Beberapa dependency mungkin gagal terinstall, coba lanjutkan anyway.
+:install_dependencies
+echo [INFO] Dependensi konsol belum siap. Menyiapkan project dan web dependencies...
+"%PY%" -m pip install -e ".[web]"
+if errorlevel 1 goto install_error
 
 :run_server
 echo.
-echo [INFO] Menjalankan server di http://localhost:8850
+echo [INFO] Menjalankan konsol lokal di http://127.0.0.1:8850
 echo [INFO] Tekan Ctrl+C untuk berhenti.
 echo.
-echo ================================================================
-echo  KONSOL PENGATURAN DATABASE (tanpa login):
-echo    Buka http://localhost:8850 untuk kelola database
-echo    FO / POS / BO / custom + pindai skema.
-echo ================================================================
-echo.
+"%PY%" -m hotel_mcp.web --local-admin --host 127.0.0.1 --port 8850
+if errorlevel 1 goto server_error
+exit /b 0
 
-%PY% -m uvicorn hotel_mcp.web:create_web_app --factory --host 0.0.0.0 --port 8850
+:missing_venv
+echo [ERROR] Virtual environment project tidak ditemukan:
+echo         "%PY%"
+echo Buat dengan: py -m venv "%PROJECT_DIR%.venv"
+pause
+exit /b 1
+
+:project_error
+echo [ERROR] Tidak dapat membuka folder project: "%PROJECT_DIR%"
+pause
+exit /b 1
+
+:install_error
+echo [ERROR] Instalasi dependency gagal. Periksa koneksi dan pesan error di atas.
+pause
+exit /b 1
+
+:server_error
+echo [ERROR] Konsol web gagal dijalankan. Periksa pesan error di atas.
 
 pause
+exit /b 1
