@@ -1,4 +1,4 @@
-"""Full 1,000-Record (read-only) Dataset Verification Suite over real MCP (stdio)."""
+"""Full 5,000-Record (read-only) Dataset Verification Suite over real MCP (stdio)."""
 
 from __future__ import annotations
 
@@ -18,11 +18,11 @@ from hotel_mcp.db import HotelStorage
 
 
 @pytest.mark.anyio
-async def test_all_1100_dataset_records_over_mcp(tmp_path: Path) -> None:
+async def test_all_dataset_records_over_mcp(tmp_path: Path) -> None:
     ds = load_dataset()
     records = ds["records"]
     # Kebijakan read-only: 100 record execution/tulis dihapus dari dataset.
-    assert len(records) == 1000
+    assert len(records) == 5000
     assert not any(r.get("record_type") == "execution" for r in records)
     write_tools = set(WRITE_TOOLS.split(","))
     assert not any(
@@ -30,7 +30,7 @@ async def test_all_1100_dataset_records_over_mcp(tmp_path: Path) -> None:
         for r in records
     )
 
-    db_file = tmp_path / "dataset_1100.db"
+    db_file = tmp_path / "dataset_5000.db"
     storage = HotelStorage(db_path=db_file)
     bdate = storage.get_business_date()
     d0 = date.fromisoformat(bdate)

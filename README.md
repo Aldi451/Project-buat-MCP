@@ -210,7 +210,7 @@ SQL masuk
 
 ### 3.7 Agent Internal (opsional) — `src/hotel_mcp/agent.py`
 
-- `run_agent_turn()` = agen siap pakai yang **membuka sesi MCP stdio sendiri** ke `hotel-mcp`, lalu merutekan bahasa Indonesia ke tool yang tepat (dataset 1000 record baca-saja + guardrails).
+- `run_agent_turn()` = agen siap pakai yang **membuka sesi MCP stdio sendiri** ke `hotel-mcp`, lalu merutekan bahasa Indonesia ke tool yang tepat (dataset 5000 record baca-saja + guardrails).
 - Aksi tulis operasional tidak tersedia melalui MCP.
 - **Opsional** — tidak diperlukan untuk memakai MCP server; MCP server tetap jalan tanpa LLM.
 
@@ -299,7 +299,7 @@ Buka http://localhost:8850
 | **Konsol Web** | Halaman `/`: baca/pindai; perubahan database perlu token admin |
 | **Agent AI** | `run_agent_turn` (opsional); MCP server tidak menyediakan aksi tulis |
 | **Database PMS** | SQLite PMS (`db.py`, `HotelStorage`) — semua metode query/mutasi |
-| **Dataset** | `src/hotel_mcp/datasets/hotel_mcp_dataset_1100.jsonl` (1000 record, read-only) |
+| **Dataset** | `src/hotel_mcp/datasets/hotel_mcp_dataset_1100.jsonl` (5000 record, read-only) |
 | **Tests** | 14 tes (`pytest`) — semua lolos |
 | **Runner Windows** | `run.bat` — memakai `.venv`, menyiapkan web dependencies bila perlu, port 8850 |
 
