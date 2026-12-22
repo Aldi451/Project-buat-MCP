@@ -1,4 +1,4 @@
-"""Full 1,100-Record Dataset Verification Suite over real MCP (stdio)."""
+"""Full 1,000-Record (read-only) Dataset Verification Suite over real MCP (stdio)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import WRITE_ENV
+from conftest import WRITE_ENV, WRITE_TOOLS
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -21,7 +21,14 @@ from hotel_mcp.db import HotelStorage
 async def test_all_1100_dataset_records_over_mcp(tmp_path: Path) -> None:
     ds = load_dataset()
     records = ds["records"]
-    assert len(records) == 1100
+    # Kebijakan read-only: 100 record execution/tulis dihapus dari dataset.
+    assert len(records) == 1000
+    assert not any(r.get("record_type") == "execution" for r in records)
+    write_tools = set(WRITE_TOOLS.split(","))
+    assert not any(
+        (CORE_INTENT_TO_MCP.get(r.get("intent", "")) or ("", ""))[0] in write_tools
+        for r in records
+    )
 
     db_file = tmp_path / "dataset_1100.db"
     storage = HotelStorage(db_path=db_file)
@@ -89,15 +96,10 @@ async def test_all_1100_dataset_records_over_mcp(tmp_path: Path) -> None:
                 elif rtype == "analysis":
                     assert called_tool == "analyze_hotel_metrics"
                     assert out["pending_action"] is None
-                elif rtype == "execution":
-                    assert called_tool == "execute_erp_action"
-                    assert trace[0]["arguments"]["confirm"] is False
-                    assert out["pending_action"] is not None
-                    assert out["pending_action"]["kind"] == "execute_erp_action"
 
 
 @pytest.mark.anyio
-async def test_execution_two_step_confirmation_and_guardrails(tmp_path: Path) -> None:
+async def test_read_only_policy_and_guardrails(tmp_path: Path) -> None:
     db_file = tmp_path / "exec_guard.db"
     HotelStorage(db_path=db_file).ensure_initialized()
 
@@ -110,21 +112,12 @@ async def test_execution_two_step_confirmation_and_guardrails(tmp_path: Path) ->
     assert not pw_res["trace"]
     assert "dilarang" in pw_res["reply"].lower()
 
-    # 2. Execution 2-step flow -> preview -> confirm -> audit log resource
+    # 2. Kebijakan read-only: prompt eksekusi lama tidak memicu aksi tulis
+    #    apa pun (record execution sudah dihapus dari dataset).
     step1 = await run_agent_turn("Tolong buat tiket bantuan it.", db_path=db_file)
-    assert step1["pending_action"] is not None
-    assert step1["pending_action"]["kind"] == "execute_erp_action"
-
-    step2 = await run_agent_turn(
-        "ya, konfirmasi",
-        db_path=db_file,
-        pending_action=step1["pending_action"],
-        confirm_pending=True,
-    )
-    assert step2["pending_action"] is None
-    assert "AUD-" in step2["reply"]
-    assert step2["trace"][0]["arguments"]["confirm"] is True
+    assert step1["pending_action"] is None
+    write_tools = set(WRITE_TOOLS.split(","))
+    assert all(t["tool"] not in write_tools for t in step1["trace"])
 
     audits = HotelStorage(db_path=db_file).list_erp_audit_logs()
-    assert len(audits) == 1
-    assert audits[0]["action_type"] == "create_support_ticket"
+    assert len(audits) == 0

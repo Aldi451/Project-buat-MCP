@@ -699,40 +699,11 @@ async def _run_builtin_agent(
             )
             return _ok(_fmt_erp_response(f"Analisis Manajemen — {rec['required_tool']}", res))
 
-        action_type = rec["required_tool"]
-        ref = (
-            _extract_first_booking_code(message)
-            or _extract_folio_number(message)
-            or _extract_room_number(message)
-            or rec["department"]
-        )
-        amt = _extract_any_amount(message) or 250_000
-        tool_args = {
-            "action_type": action_type,
-            "entity_reference": ref,
-            "details": message.strip(),
-            "amount": amt,
-            "quantity": 1,
-            "priority": "high" if "prioritas" in lower or "urgent" in lower else "medium",
-            "requesting_user": "frontdesk",
-            "confirm": False,
-        }
-        preview = await _call_mcp_tool(session, trace, "execute_erp_action", tool_args)
+        # Kebijakan baca-saja: record execution/tulis sudah dihapus dari dataset.
+        # Jalur dataset tidak pernah menghasilkan aksi yang mengubah data hotel.
         return _ok(
-            (
-                f"Draft eksekusi **`{action_type}`** (`{rec['department']}`) siap:\n"
-                f"- Target / Referensi: **{preview['entity_reference']}**\n"
-                f"- Dampak: {preview['impact']}\n"
-                f"- Mode: `write_with_confirmation` (wajib persetujuan user).\n\n"
-                "Silakan klik **Konfirmasi & Simpan** (atau balas `ya`) untuk mengeksekusi & mencatat Audit Log."
-            ),
-            pending={
-                "kind": "execute_erp_action",
-                "title": f"Konfirmasi {action_type}",
-                "summary": preview,
-                "tool_args": tool_args,
-                "mode": mode,
-            },
+            "Record dataset ini bukan permintaan baca-saja, sehingga tidak saya jalankan. "
+            "Saya hanya membantu melihat data, laporan, dan analisis."
         )
 
     ds_match = match_dataset_prompt(message)

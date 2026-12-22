@@ -1,4 +1,4 @@
-HOTEL MCP AI DATASET - 1.100 RECORDS
+HOTEL MCP AI DATASET - 1.000 RECORDS (READ-ONLY)
 
 Isi:
 - 100 core intent hotel
@@ -6,11 +6,16 @@ Isi:
 - 200 istilah/glosarium
 - 100 skenario troubleshooting
 - 100 skenario analisis
-- 100 skenario eksekusi dengan konfirmasi
+
+KEBIJAKAN READ-ONLY:
+Dataset ini HANYA berisi materi baca-saja (lihat, laporan, analisis,
+troubleshooting). Record execution/tulis (create, update, insert, delete,
+cancel, bayar, night audit, dst.) TIDAK disimpan di sini, agar agent tidak
+diajarkan perintah yang mengubah data hotel. Nama file tetap
+hotel_mcp_dataset_1100.jsonl (nama historis); jumlah record aktual 1.000.
 
 File:
 - hotel_mcp_dataset_1100.jsonl: satu objek JSON per baris, cocok untuk ingestion.
-- hotel_mcp_dataset_1100.json: seluruh record dalam satu array JSON.
 
 PENTING:
 Nama required_tool adalah placeholder konseptual. Sesuaikan dengan nama MCP tools yang benar-benar tersedia.

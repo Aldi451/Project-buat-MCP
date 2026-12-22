@@ -1,8 +1,9 @@
 """hotel_mcp.dataset_loader — Loader & Intent Index for hotel_mcp_dataset_1100.jsonl.
 
 Provides:
-- Fast cached access to all 1,100 dataset records (100 core_intent, 500 prompt_variant,
-  200 glossary, 100 troubleshooting, 100 analysis, 100 execution).
+- Fast cached access to all 1,000 dataset records (100 core_intent, 500 prompt_variant,
+  200 glossary, 100 troubleshooting, 100 analysis). Read-only policy: tanpa record
+  execution/tulis — dataset tidak mengajarkan perintah update/insert/delete.
 - Deterministic glossary lookup for all 200 hospitality terms.
 - Exact + fuzzy token/bigram matcher mapping natural prompts to real MCP tools.
 """
